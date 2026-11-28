@@ -92,14 +92,20 @@ describe('team rank labels', () => {
 		for (const lang of ['fr', 'en'] as const) {
 			for (let position = 0; position <= 4; position++) {
 				const label = getTeamRankLabelFromPosition(position, lang);
-				expect(getTeamRankPositionFromLabel(label, lang)).toBe(position);
+				expect(getTeamRankPositionFromLabel(label)).toBe(position);
 			}
 		}
 	});
 
 	it('returns -1 for "Unknown" or unrecognized labels', () => {
-		expect(getTeamRankPositionFromLabel('Unknown', 'en')).toBe(-1);
-		expect(getTeamRankPositionFromLabel('Nope', 'en')).toBe(-1);
+		expect(getTeamRankPositionFromLabel('Unknown')).toBe(-1);
+		expect(getTeamRankPositionFromLabel('Nope')).toBe(-1);
+	});
+
+	it('reads labels saved in another language than the current one', () => {
+		// A game saved while the server was in French, read after /language en.
+		expect(getTeamRankPositionFromLabel('🥈 Solide')).toBe(1);
+		expect(getTeamRankPositionFromLabel('🐢 Dragged')).toBe(3);
 	});
 });
 

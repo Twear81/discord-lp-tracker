@@ -77,28 +77,23 @@ export function getTeamRankLabelFromPosition(position: number, lang: string): st
 	}
 }
 
-export function getTeamRankPositionFromLabel(label: string, lang: string): number {
-	if (label === "Unknown") return -1;
+// Saved games store the label in the server language of the time they were
+// played, which may differ from the current one (/language): look the label
+// up in every language instead of only the current one. The fr and en maps
+// never disagree on a shared label ("🥇 MVP", "🫥 Invisible").
+const TEAM_RANK_POSITIONS: Record<string, number> = {
+	"🥇 MVP": 0,
+	"🥈 Solide": 1,
+	"🥈 Solid": 1,
+	"🫥 Invisible": 2,
+	"🐢 Traîné": 3,
+	"🐢 Dragged": 3,
+	"🤡 Ancre": 4,
+	"🤡 Anchor": 4,
+};
 
-	const fr: Record<string, number> = {
-		"🥇 MVP": 0,
-		"🥈 Solide": 1,
-		"🫥 Invisible": 2,
-		"🐢 Traîné": 3,
-		"🤡 Ancre": 4,
-	};
-	const en: Record<string, number> = {
-		"🥇 MVP": 0,
-		"🥈 Solid": 1,
-		"🫥 Invisible": 2,
-		"🐢 Dragged": 3,
-		"🤡 Anchor": 4,
-	};
-
-	if (lang === 'fr') {
-		return fr[label] ?? -1;
-	}
-	return en[label] ?? -1;
+export function getTeamRankPositionFromLabel(label: string): number {
+	return TEAM_RANK_POSITIONS[label] ?? -1;
 }
 
 export function getTeamLevelFromMatch(participants: V5ParticipantDto[], gameDurationSeconds: number, puuid: string, lang: string): string {

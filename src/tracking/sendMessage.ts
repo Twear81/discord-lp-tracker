@@ -4,8 +4,9 @@ import { GameQueueType } from './GameQueueType';
 import { PlayerForQueueInfo, PlayerInfo, PlayerRecapInfo } from '../database/databaseHelper';
 import { calculateLPDifference, getDisplayRank, getDurationString } from './util';
 import logger from '../logger/logger';
-import { getTranslations } from '../translation/translation';
-import { MonthlyRecapStats } from './monthlyRecap';
+import { GameTranslations, getTranslations } from '../translation/translation';
+import type { PlayerRecapStats } from './periodRecap';
+import { CommonRecapStats, CountedEntry, LeagueRecapStats, RecapPeriod, TFTRecapStats } from './recapStats';
 import { getLatestDDragonVersion } from '../riot/ddragon';
 import { EmbedField, paginateFields } from './embedPages';
 
@@ -63,14 +64,18 @@ export const sendLeagueGameResultMessage = async (channel: TextChannel, gameName
 	const matchUrl = `https://www.leagueofgraphs.com/match/${region.toLowerCase()}/${currentGameId}#participant${gameInfo.participantNumber}`;
 	const dpmUrl = `https://dpm.lol/${encodeURI(gameName)}-${tagline}`;
 
-	const latestVersion = await getLatestDDragonVersion();
+	// The thumbnail is cosmetic: send the result even if DDragon is down.
+	const latestVersion = await getLatestDDragonVersion().catch((error: unknown) => {
+		logger.warn('⚠️ No DDragon version available, sending the result without a thumbnail.', error);
+		return null;
+	});
 
 	const embed = new EmbedBuilder()
 		.setColor(gameInfo.win ? '#00FF00' : '#FF0000')
 		.setTitle(t.title)
 		.setURL(matchUrl)
 		.setAuthor({ name: `${gameName}#${tagline}`, url: dpmUrl })
-		.setThumbnail(`https://ddragon.leagueoflegends.com/cdn/${latestVersion}/img/champion/${gameInfo.championName}.png`)
+		.setThumbnail(latestVersion ? `https://ddragon.leagueoflegends.com/cdn/${latestVersion}/img/champion/${gameInfo.championName}.png` : null)
 		.setDescription(`**${t.lpChange(lpChange)} ${Math.abs(lpChange)} LP | Rank : ${tier}${displayRank} (${updatedLP} LP)**`)
 		.addFields(
 			{ name: t.kda, value: `${gameInfo.kills}/${gameInfo.deaths}/${gameInfo.assists}`, inline: true },
@@ -169,10 +174,12 @@ export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: P
 		const lpChangeText = `${lpChange > 0 ? '+' : ''}${lpChange} ${t.league}`;
 
 		const displayCurrentRank = getDisplayRank(currentTier!, currentRank!);
-		const displayLastDayRank = getDisplayRank(lastDayTier!, lastDayRank!);
 
 		const winsLossesLine = `🏆 ${t.wins}: **${lastDayWin}** | ❌ ${t.losses}: **${lastDayLose}**`;
-		const rankProgressionLine = `**${lastDayTier}${displayLastDayRank} ${lastDayLP} ${t.league}** ➡️ **${currentTier}${displayCurrentRank} ${currentLP} ${t.league}**`;
+		const startOfDay = lastDayTier !== null && lastDayRank !== null && lastDayLP !== null
+			? `${lastDayTier}${getDisplayRank(lastDayTier, lastDayRank)} ${lastDayLP} ${t.league}`
+			: t.unranked;
+		const rankProgressionLine = `**${startOfDay}** ➡️ **${currentTier}${displayCurrentRank} ${currentLP} ${t.league}**`;
 
 		return {
 			name: `${gameName}#${tagLine} - ${lpEmoji} ${lpChangeText}`,
@@ -185,15 +192,14 @@ export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: P
 }
 
 export const generatePlayerRecapInfo = (players: PlayerInfo[], playersQueue: PlayerForQueueInfo[]): PlayerRecapInfo[] => {
-	// Remove entries with no win/lose or unranked (didn't play)
+	// Keep the players who played today and have a current rank. The
+	// start-of-day rank may be missing (placements finished today): the
+	// recap then shows "Unranked -> rank" with no LP change.
 	const completePlayers = playersQueue.filter(playerQueue =>
 		playerQueue.lastDayWin !== null &&
 		playerQueue.lastDayLose !== null &&
-		playerQueue.lastDayRank !== null &&
 		playerQueue.currentRank !== null &&
-		playerQueue.lastDayTier !== null &&
 		playerQueue.currentTier !== null &&
-		playerQueue.lastDayLP !== null &&
 		playerQueue.currentLP !== null
 	);
 
@@ -205,17 +211,14 @@ export const generatePlayerRecapInfo = (players: PlayerInfo[], playersQueue: Pla
 			logger.warn(`No Player row for playerId ${playerQueueToMap.playerId}, skipping its recap entry.`);
 			return [];
 		}
+		const { lastDayRank, lastDayTier, lastDayLP } = playerQueueToMap;
+		const hasStartOfDayRank = lastDayRank !== null && lastDayTier !== null && lastDayLP !== null;
 		return [{
 			player,
 			playerQueue: playerQueueToMap,
-			lpChange: calculateLPDifference(
-				playerQueueToMap.lastDayRank!,
-				playerQueueToMap.currentRank!,
-				playerQueueToMap.lastDayTier!,
-				playerQueueToMap.currentTier!,
-				playerQueueToMap.lastDayLP!,
-				playerQueueToMap.currentLP!
-			),
+			lpChange: hasStartOfDayRank
+				? calculateLPDifference(lastDayRank, playerQueueToMap.currentRank!, lastDayTier, playerQueueToMap.currentTier!, lastDayLP, playerQueueToMap.currentLP!)
+				: 0,
 		}];
 	});
 
@@ -245,78 +248,86 @@ const getPlacementBadge = (place: number): string => {
 	}
 };
 
-export const sendLeagueMonthlyRecapMessage = async (channel: TextChannel, playerStats: MonthlyRecapStats[], month: number, year: number, queueType: GameQueueType, lang: string): Promise<void> => {
-	const t = getTranslations(lang);
+// Discord rejects a field value longer than 1024 characters.
+const MAX_FIELD_VALUE_LENGTH = 1024;
+const clampFieldValue = (value: string): string =>
+	value.length <= MAX_FIELD_VALUE_LENGTH ? value : `${value.slice(0, MAX_FIELD_VALUE_LENGTH - 1)}…`;
 
-	const monthName = t.monthNames[month - 1];
-	const recapColor = QUEUE_COLORS[queueType];
+const makePeriodRecapHeader = (t: GameTranslations, period: RecapPeriod, queueType: GameQueueType) => () => new EmbedBuilder()
+	.setTitle(period.kind === 'month'
+		? `${t.monthlyRecapTitles[queueType]} - ${t.monthNames[period.month - 1]} ${period.year}`
+		: `${t.yearlyRecapTitles[queueType]} - ${period.year}`)
+	.setColor(QUEUE_COLORS[queueType])
+	.setDescription(period.kind === 'month' ? t.monthlyStats : t.yearlyStats);
 
-	const makeHeader = () => new EmbedBuilder()
-		.setTitle(`${t.monthlyRecapTitles[queueType]} - ${monthName} ${year}`)
-		.setColor(recapColor)
-		.setDescription(t.monthlyStats);
+const formatSignedLP = (t: GameTranslations, lp: number): string => `${lp > 0 ? '+' : ''}${lp} ${t.league}`;
 
-	const fields: EmbedField[] = playerStats.map(stats => {
-		const { player, totalGames, totalTimePlayed, totalLPGain, totalCS, totalPing, wins, losses, winrate, averageKDA, averageScore, averageDamage, averageVisionPerMin, averageTeamRank, averageTeamRankLabel } = stats;
-		const { gameName, tagLine } = player;
-
-		const hoursPlayed = Math.floor(totalTimePlayed / 3600);
-		const minutesPlayed = Math.floor((totalTimePlayed % 3600) / 60);
-
-		const lpEmoji = totalLPGain > 0 ? '📈' : totalLPGain < 0 ? '📉' : '➡️';
-		const lpChangeText = `${totalLPGain > 0 ? '+' : ''}${totalLPGain} ${t.league}`;
-
-		const playerStatsText = `🏆 ${t.wins}: **${wins}** | ❌ ${t.losses}: **${losses}**
-🎮 ${t.games}: **${totalGames}** | ${t.time}: **${hoursPlayed}h ${minutesPlayed}min** | 📊 ${t.winrate}: **${winrate.toFixed(1)}%**
-⚔️ KDA: **${averageKDA?.kills.toFixed(1)}/${averageKDA?.deaths.toFixed(1)}/${averageKDA?.assists.toFixed(1)}** | 🎯 Score: **${averageScore?.toFixed(1)}**
-${averageTeamRankLabel ? `${t.avgTeamRank}: **${averageTeamRankLabel} (${averageTeamRank?.toFixed(1)})**` : ''}
-${t.damage}: **${(averageDamage! / 1000).toFixed(1)}K/game**
-${t.totalCs}: **${totalCS?.toFixed(0)}**
-${t.pings}: **${totalPing?.toFixed(0)}**
-${t.visionPerMin}: **${averageVisionPerMin?.toFixed(2)}**`;
-
-		return {
-			name: `${gameName}#${tagLine} - ${lpEmoji} ${lpChangeText}`,
-			value: playerStatsText,
-			inline: false,
-		};
-	});
-
-	await sendPagedFieldEmbeds(channel, makeHeader, fields);
+const periodRecapFieldName = (t: GameTranslations, player: PlayerInfo, totalLPGain: number): string => {
+	const lpEmoji = totalLPGain > 0 ? '📈' : totalLPGain < 0 ? '📉' : '➡️';
+	return `${player.gameName}#${player.tagLine} - ${lpEmoji} ${formatSignedLP(t, totalLPGain)}`;
 };
 
-export const sendTFTMonthlyRecapMessage = async (channel: TextChannel, playerStats: MonthlyRecapStats[], month: number, year: number, queueType: GameQueueType, lang: string): Promise<void> => {
+const commonRecapLines = (t: GameTranslations, stats: CommonRecapStats): string[] => {
+	const hoursPlayed = Math.floor(stats.totalTimePlayed / 3600);
+	const minutesPlayed = Math.floor((stats.totalTimePlayed % 3600) / 60);
+	return [
+		`🏆 ${t.wins}: **${stats.wins}** | ❌ ${t.losses}: **${stats.losses}**`,
+		`🎮 ${t.games}: **${stats.totalGames}** | ${t.time}: **${hoursPlayed}h ${minutesPlayed}min** | 📊 ${t.winrate}: **${stats.winrate.toFixed(1)}%**`,
+	];
+};
+
+// Extra lines only shown in the yearly recap.
+const yearlyHighlightLines = (t: GameTranslations, stats: CommonRecapStats, favorites: { label: string; entries: CountedEntry[] }): string[] => {
+	const lines: string[] = [];
+	if (stats.peakRank) {
+		const { tier, rank, leaguePoints } = stats.peakRank;
+		lines.push(`${t.peakRank}: **${tier}${getDisplayRank(tier, rank)} ${leaguePoints} ${t.league}**`);
+	}
+	lines.push(`${t.winStreak}: **${stats.longestWinStreak}**`);
+	if (stats.bestMonth) {
+		lines.push(`${t.bestMonth}: **${t.monthNames[stats.bestMonth.month - 1]}** (${formatSignedLP(t, stats.bestMonth.lpGain)})`);
+	}
+	if (favorites.entries.length > 0) {
+		const list = favorites.entries.map(entry => `${entry.name} (${entry.games}, ${entry.winrate.toFixed(0)}%)`).join(', ');
+		lines.push(`${favorites.label}: **${list}**`);
+	}
+	return lines;
+};
+
+export const sendLeagueRecapMessage = async (channel: TextChannel, entries: PlayerRecapStats<LeagueRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
 	const t = getTranslations(lang);
 
-	const monthName = t.monthNames[month - 1];
-	const recapColor = QUEUE_COLORS[queueType];
-
-	const makeHeader = () => new EmbedBuilder()
-		.setTitle(`${t.monthlyRecapTitles[queueType]} - ${monthName} ${year}`)
-		.setColor(recapColor)
-		.setDescription(t.monthlyStats);
-
-	const fields: EmbedField[] = playerStats.map(stats => {
-		const { player, totalGames, totalTimePlayed, totalLPGain, wins, losses, winrate, averagePlacement, averageLevel } = stats;
-		const { gameName, tagLine } = player;
-
-		const hoursPlayed = Math.floor(totalTimePlayed / 3600);
-		const minutesPlayed = Math.floor((totalTimePlayed % 3600) / 60);
-
-		const lpEmoji = totalLPGain > 0 ? '📈' : totalLPGain < 0 ? '📉' : '➡️';
-		const lpChangeText = `${totalLPGain > 0 ? '+' : ''}${totalLPGain} ${t.league}`;
-
-		const playerStatsText = `🏆 ${t.wins}: **${wins}** | ❌ ${t.losses}: **${losses}**
-🎮 ${t.games}: **${totalGames}** | ${t.time}: **${hoursPlayed}h ${minutesPlayed}min** | 📊 ${t.winrate}: **${winrate.toFixed(1)}%**
-${t.avgPlacement}: **${averagePlacement?.toFixed(1)}**
-${t.level}: **${averageLevel?.toFixed(1)}**`;
-
-		return {
-			name: `${gameName}#${tagLine} - ${lpEmoji} ${lpChangeText}`,
-			value: playerStatsText,
-			inline: false,
-		};
+	const fields: EmbedField[] = entries.map(({ player, stats }) => {
+		const lines = [
+			...commonRecapLines(t, stats),
+			`⚔️ KDA: **${stats.averageKDA.kills.toFixed(1)}/${stats.averageKDA.deaths.toFixed(1)}/${stats.averageKDA.assists.toFixed(1)}** | 🎯 Score: **${stats.averageScore.toFixed(1)}**`,
+			...(stats.averageTeamRankLabel ? [`${t.avgTeamRank}: **${stats.averageTeamRankLabel} (${stats.averageTeamRank?.toFixed(1)})**`] : []),
+			`${t.damage}: **${(stats.averageDamage / 1000).toFixed(1)}K/game**`,
+			`${t.totalCs}: **${stats.totalCS.toFixed(0)}** (${stats.averageCSPerMin.toFixed(1)}/min)`,
+			`${t.pings}: **${stats.totalPing.toFixed(0)}**`,
+			`${t.visionPerMin}: **${stats.averageVisionPerMin.toFixed(2)}**`,
+			...(period.kind === 'year' ? yearlyHighlightLines(t, stats, { label: t.topChampions, entries: stats.topChampions }) : []),
+		];
+		return { name: periodRecapFieldName(t, player, stats.totalLPGain), value: clampFieldValue(lines.join('\n')), inline: false };
 	});
 
-	await sendPagedFieldEmbeds(channel, makeHeader, fields);
+	await sendPagedFieldEmbeds(channel, makePeriodRecapHeader(t, period, queueType), fields);
+};
+
+export const sendTFTRecapMessage = async (channel: TextChannel, entries: PlayerRecapStats<TFTRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
+	const t = getTranslations(lang);
+
+	const fields: EmbedField[] = entries.map(({ player, stats }) => {
+		const lines = [
+			...commonRecapLines(t, stats),
+			`${t.avgPlacement}: **${stats.averagePlacement.toFixed(1)}**`,
+			`${t.level}: **${stats.averageLevel.toFixed(1)}**`,
+			...(period.kind === 'year'
+				? [`${t.firstPlaces}: **${stats.firstPlaces}**`, ...yearlyHighlightLines(t, stats, { label: t.topTraits, entries: stats.topTraits })]
+				: []),
+		];
+		return { name: periodRecapFieldName(t, player, stats.totalLPGain), value: clampFieldValue(lines.join('\n')), inline: false };
+	});
+
+	await sendPagedFieldEmbeds(channel, makePeriodRecapHeader(t, period, queueType), fields);
 };

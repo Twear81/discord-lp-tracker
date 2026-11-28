@@ -9,6 +9,8 @@ export const ErrorTypes = {
 	GAMEDETAIL_NOT_FOUND: 'GAMEDETAIL_NOT_FOUND',
 	// The match exists but is not in a tracked queue (normals, ARAM, Hyper Roll…).
 	UNTRACKED_QUEUE: 'UNTRACKED_QUEUE',
+	// The server already tracks MAX_PLAYERS_PER_SERVER players.
+	PLAYER_LIMIT_REACHED: 'PLAYER_LIMIT_REACHED',
 } as const;
 
 export type ErrorType = keyof typeof ErrorTypes;

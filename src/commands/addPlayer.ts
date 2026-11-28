@@ -1,13 +1,23 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags } from 'discord.js';
-import { addPlayer, getServer, QueueRank } from '../database/databaseHelper';
+import { addPlayer, countPlayersOfServer, getServer, QueueRank } from '../database/databaseHelper';
 import { AppError, ErrorTypes } from '../error/error';
 import { getCommandLang, replyCommandError } from './commandError';
-import { getLastRankedLeagueMatch, getLastTFTMatch, getPlayerRankInfo, getSummonerByName, getTFTPlayerRankInfo, getTFTSummonerByName } from '../riot';
+import { getRecentLeagueMatchIds, getRecentTFTMatchIds, getPlayerRankInfo, getSummonerByName, getTFTPlayerRankInfo, getTFTSummonerByName } from '../riot';
 import { GameQueueType } from '../tracking/GameQueueType';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
 import { REGION_CHOICES } from '../riot/region';
 
+
+// Every tracked player costs Riot requests on keys shared by all servers:
+// cap each server so one of them can't slow the tracking down for the others.
+// Override with MAX_PLAYERS_PER_SERVER.
+// Read on each call so it doesn't depend on when dotenv runs.
+const DEFAULT_MAX_PLAYERS_PER_SERVER = 30;
+export const getMaxPlayersPerServer = (): number => {
+	const configured = Number(process.env.MAX_PLAYERS_PER_SERVER);
+	return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_PLAYERS_PER_SERVER;
+};
 
 export const data = new SlashCommandBuilder()
 	.setName('addplayer')
@@ -42,6 +52,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
 		// Surfaces SERVER_NOT_INITIALIZE before spending any Riot call.
 		await getServer(serverId);
+		if (await countPlayersOfServer(serverId) >= getMaxPlayersPerServer()) {
+			throw new AppError(ErrorTypes.PLAYER_LIMIT_REACHED, `Server ${serverId} already tracks ${getMaxPlayersPerServer()} players`);
+		}
 
 		// LoL and TFT account lookups hit different keys → fire in parallel.
 		const [summoner, summonerTFT] = await Promise.all([
@@ -62,8 +75,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 		const [playerRankInfos, playerRankInfosTFT, leagueMatchIds, tftMatchIds] = await Promise.all([
 			getPlayerRankInfo(summoner.puuid, region),
 			getTFTPlayerRankInfo(summonerTFT.puuid, region),
-			getLastRankedLeagueMatch(summoner.puuid, region),
-			getLastTFTMatch(summonerTFT.puuid, region),
+			getRecentLeagueMatchIds(summoner.puuid, region),
+			getRecentTFTMatchIds(summonerTFT.puuid, region),
 		]);
 
 		const ranks: QueueRank[] = [];
@@ -99,6 +112,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 		await replyCommandError(interaction, error, t, {
 			[ErrorTypes.DATABASE_ALREADY_INSIDE]: t.commands.addPlayer.alreadyAdded,
 			[ErrorTypes.PLAYER_NOT_FOUND]: t.commands.addPlayer.notFound,
+			[ErrorTypes.PLAYER_LIMIT_REACHED]: t.commands.addPlayer.limitReached(getMaxPlayersPerServer()),
 		});
 	}
 }

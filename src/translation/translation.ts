@@ -35,14 +35,22 @@ export interface MonthlyRecapCommandTranslations {
     failure: string;
 }
 
+export interface YearlyRecapCommandTranslations {
+    futureError: string;
+    success: (year: number) => string;
+    failure: string;
+}
+
 export interface CommandTranslations {
     initRequired: string;
     unexpectedError: string;
     init: (channelName: string, flexTracked: boolean, tftTracked: boolean) => string;
+    initMissingPermissions: (channelName: string, permissions: string) => string;
     addPlayer: {
         added: (riotId: string, region: string) => string;
         alreadyAdded: string;
         notFound: string;
+        limitReached: (max: number) => string;
     };
     deletePlayer: {
         deleted: (label: string) => string;
@@ -64,7 +72,9 @@ export interface GameTranslations {
     lpChange: (lp: number) => string;
     recapTitles: Record<GameQueueType, string>;
     monthlyRecapTitles: Record<GameQueueType, string>;
+    yearlyRecapTitles: Record<GameQueueType, string>;
     league: string;
+    unranked: string;
     wins: string;
     losses: string;
     win: string;
@@ -105,12 +115,20 @@ export interface GameTranslations {
     leaderboard: LeaderboardTranslations;
     list: ListTranslations;
     monthlyRecapCommand: MonthlyRecapCommandTranslations;
+    yearlyRecapCommand: YearlyRecapCommandTranslations;
     help: HelpTranslations;
     commands: CommandTranslations;
 
-    // Récap mensuel
+    // Récaps mensuel / annuel
     monthlyStats: string;
+    yearlyStats: string;
     monthNames: readonly string[];
+    peakRank: string;
+    winStreak: string;
+    bestMonth: string;
+    topChampions: string;
+    firstPlaces: string;
+    topTraits: string;
 }
 
 const allTranslations = {
@@ -134,7 +152,16 @@ const allTranslations = {
             [GameQueueType.RANKED_TFT]: "[📜 Résumé Mensuel TFT]",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[📜 Résumé Mensuel TFT Double]"
         },
+        yearlyRecapTitles: {
+            [GameQueueType.RANKED_SOLO_5x5]: "[🎆 Résumé Annuel SoloQ]",
+            [GameQueueType.RANKED_FLEX_SR]: "[🎆 Résumé Annuel Flex]",
+            [GameQueueType.RANKED_CLASH]: "[🎆 Résumé Annuel Clash]",
+            [GameQueueType.RANKED_5v5]: "[🎆 Résumé Annuel 5v5]",
+            [GameQueueType.RANKED_TFT]: "[🎆 Résumé Annuel TFT]",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🎆 Résumé Annuel TFT Double]"
+        },
         league: "LP",
+        unranked: "Non classé",
         wins: "Victoires",
         losses: "Défaites",
         win: "Victoire",
@@ -198,6 +225,11 @@ const allTranslations = {
             success: (month: number, year: number) => `✅ Récapitulatif mensuel pour ${month}/${year} généré avec succès !`,
             failure: "❌ Échec de la génération du récapitulatif mensuel. Contactez le développeur.",
         },
+        yearlyRecapCommand: {
+            futureError: "❌ Vous ne pouvez pas générer un récapitulatif pour le futur !",
+            success: (year: number) => `✅ Récapitulatif annuel ${year} généré avec succès !`,
+            failure: "❌ Échec de la génération du récapitulatif annuel. Contactez le développeur.",
+        },
         help: {
             title: "📌 Guide d'utilisation du Bot",
             description: [
@@ -221,6 +253,7 @@ const allTranslations = {
                 "",
                 "🔹 **Récapitulatif mensuel manuel**",
                 "➜ `/monthlyrecap month:<mois> year:<année>` : Génère manuellement un récapitulatif mensuel des joueurs.",
+                "➜ `/yearlyrecap year:<année>` : Génère manuellement le récapitulatif annuel (meilleur rang, champions favoris, meilleure série…).",
                 "",
                 "🔹 **Récapitulatif quotidien**",
                 "📢 Tous les matins, le bot envoie un résumé des performances :",
@@ -229,6 +262,7 @@ const allTranslations = {
                 "",
                 "🔹 **Récapitulatif mensuel automatique**",
                 "📢 Le 1er de chaque mois, le bot envoie automatiquement le récapitulatif du mois précédent pour tous les joueurs.",
+                "📢 Le 1er janvier, il envoie aussi le récapitulatif de l'année écoulée.",
                 "",
                 "*Besoin d'aide ? N'hésitez pas à demander !*",
             ].join("\n"),
@@ -238,10 +272,13 @@ const allTranslations = {
             unexpectedError: "❌ Une erreur inattendue est survenue, contactez le développeur.",
             init: (channelName: string, flexTracked: boolean, tftTracked: boolean) =>
                 `✅ Bot configuré dans #${channelName}. Flex : ${flexTracked ? "suivie" : "non suivie"} · TFT : ${tftTracked ? "suivi" : "non suivi"} · Langue : français.`,
+            initMissingPermissions: (channelName: string, permissions: string) =>
+                `❌ Le bot ne peut pas publier dans #${channelName}. Permissions manquantes : ${permissions}.`,
             addPlayer: {
                 added: (riotId: string, region: string) => `✅ ${riotId} (${region}) est maintenant suivi.`,
                 alreadyAdded: "ℹ️ Ce joueur est déjà suivi sur ce serveur.",
                 notFound: "❌ Joueur introuvable. Vérifiez le nom, le tag et la région.",
+                limitReached: (max: number) => `❌ Limite atteinte : ce serveur suit déjà ${max} joueurs. Supprimez-en un avec \`/deleteplayer\`.`,
             },
             deletePlayer: {
                 deleted: (label: string) => `🗑️ ${label} n'est plus suivi.`,
@@ -252,7 +289,14 @@ const allTranslations = {
             languageChanged: "✅ Le bot parle maintenant français.",
         },
         monthlyStats: "Statistiques du mois",
+        yearlyStats: "Statistiques de l'année",
         monthNames: ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'],
+        peakRank: "🏔️ Meilleur rang",
+        winStreak: "🔥 Meilleure série de victoires",
+        bestMonth: "📅 Meilleur mois",
+        topChampions: "🧙 Champions favoris",
+        firstPlaces: "🥇 Top 1",
+        topTraits: "✨ Traits favoris",
     },
 
     en: {
@@ -275,7 +319,16 @@ const allTranslations = {
             [GameQueueType.RANKED_TFT]: "[📜 Monthly Recap TFT]",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[📜 Monthly Recap TFT Double]"
         },
+        yearlyRecapTitles: {
+            [GameQueueType.RANKED_SOLO_5x5]: "[🎆 Yearly Recap SoloQ]",
+            [GameQueueType.RANKED_FLEX_SR]: "[🎆 Yearly Recap Flex]",
+            [GameQueueType.RANKED_CLASH]: "[🎆 Yearly Recap Clash]",
+            [GameQueueType.RANKED_5v5]: "[🎆 Yearly Recap 5v5]",
+            [GameQueueType.RANKED_TFT]: "[🎆 Yearly Recap TFT]",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🎆 Yearly Recap TFT Double]"
+        },
         league: "LP",
+        unranked: "Unranked",
         wins: "Wins",
         losses: "Losses",
         win: "Victory",
@@ -339,6 +392,11 @@ const allTranslations = {
             success: (month: number, year: number) => `✅ Monthly recap for ${month}/${year} generated successfully!`,
             failure: "❌ Failed to generate monthly recap. Contact the developer.",
         },
+        yearlyRecapCommand: {
+            futureError: "❌ You cannot generate a recap for the future!",
+            success: (year: number) => `✅ Yearly recap for ${year} generated successfully!`,
+            failure: "❌ Failed to generate yearly recap. Contact the developer.",
+        },
         help: {
             title: "📌 Bot Usage Guide",
             description: [
@@ -362,6 +420,7 @@ const allTranslations = {
                 "",
                 "🔹 **Manual Monthly Recap**",
                 "➜ `/monthlyrecap month:<month> year:<year>` : Manually generates a monthly recap for players.",
+                "➜ `/yearlyrecap year:<year>` : Manually generates the yearly recap (peak rank, favorite champions, best streak…).",
                 "",
                 "🔹 **Daily Recap**",
                 "📢 Every morning, the bot sends a performance summary:",
@@ -370,6 +429,7 @@ const allTranslations = {
                 "",
                 "🔹 **Automatic Monthly Recap**",
                 "📢 On the 1st of each month, the bot automatically sends a recap of the previous month for all players.",
+                "📢 On January 1st, it also sends the recap of the past year.",
                 "",
                 "*Need help? Feel free to ask!*",
             ].join("\n"),
@@ -379,10 +439,13 @@ const allTranslations = {
             unexpectedError: "❌ An unexpected error occurred, contact the developer.",
             init: (channelName: string, flexTracked: boolean, tftTracked: boolean) =>
                 `✅ Bot set up in #${channelName}. Flex: ${flexTracked ? "tracked" : "not tracked"} · TFT: ${tftTracked ? "tracked" : "not tracked"} · Language: English.`,
+            initMissingPermissions: (channelName: string, permissions: string) =>
+                `❌ The bot can't post in #${channelName}. Missing permissions: ${permissions}.`,
             addPlayer: {
                 added: (riotId: string, region: string) => `✅ ${riotId} (${region}) is now tracked.`,
                 alreadyAdded: "ℹ️ This player is already tracked on this server.",
                 notFound: "❌ Player not found. Please check the name, tag and region.",
+                limitReached: (max: number) => `❌ Limit reached: this server already tracks ${max} players. Remove one with \`/deleteplayer\`.`,
             },
             deletePlayer: {
                 deleted: (label: string) => `🗑️ ${label} is no longer tracked.`,
@@ -393,7 +456,14 @@ const allTranslations = {
             languageChanged: "✅ The bot now speaks English.",
         },
         monthlyStats: "Monthly statistics",
+        yearlyStats: "Yearly statistics",
         monthNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+        peakRank: "🏔️ Peak rank",
+        winStreak: "🔥 Best win streak",
+        bestMonth: "📅 Best month",
+        topChampions: "🧙 Favorite champions",
+        firstPlaces: "🥇 First places",
+        topTraits: "✨ Favorite traits",
     },
 } as const; // Utilisation de 'as const' pour TypeScript pour des types stricts
 

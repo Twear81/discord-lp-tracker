@@ -36,7 +36,7 @@ describe('translation structure', () => {
 
 	it('covers every queue type in every per-queue map', () => {
 		for (const t of [getTranslations('fr'), getTranslations('en')]) {
-			for (const map of [t.recapTitles, t.monthlyRecapTitles, t.leaderboardTitles]) {
+			for (const map of [t.recapTitles, t.monthlyRecapTitles, t.yearlyRecapTitles, t.leaderboardTitles]) {
 				for (const queueType of Object.values(GameQueueType)) {
 					expect(map[queueType], `missing entry for ${queueType}`).toBeTruthy();
 				}

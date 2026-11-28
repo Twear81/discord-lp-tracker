@@ -1,0 +1,226 @@
+// Pure statistics behind the monthly and yearly recaps. Kept free of Discord
+// and Sequelize imports so they can be unit-tested.
+import { getTeamRankLabelFromPosition, getTeamRankPositionFromLabel } from '../riot/matchStats';
+import { getAbsoluteLP, isKnownTier } from './util';
+
+// The fields both game tables share.
+export interface RecapGame {
+	gameEndTimestamp: number;
+	gameDurationSeconds: number;
+	win: boolean;
+	lpGain: number | null;
+	rankAfter: string | null;
+	tierAfter: string | null;
+	lpAfter: number | null;
+}
+
+export interface RecapLeagueGame extends RecapGame {
+	kills: number;
+	deaths: number;
+	assists: number;
+	totalCS: number;
+	damage: number;
+	visionScore: number;
+	pings: number;
+	scoreRating: number;
+	teamRank: string;
+	championName: string;
+}
+
+export interface RecapTFTGame extends RecapGame {
+	placement: number;
+	level: number;
+	mainTraits: string | null;
+}
+
+export interface PeakRank {
+	tier: string;
+	rank: string;
+	leaguePoints: number;
+}
+
+export interface CountedEntry {
+	name: string;
+	games: number;
+	winrate: number;
+}
+
+export interface CommonRecapStats {
+	totalGames: number;
+	totalTimePlayed: number; // in seconds
+	totalLPGain: number;
+	wins: number;
+	losses: number;
+	winrate: number;
+	longestWinStreak: number;
+	// Highest rank reached after a game of the period.
+	peakRank?: PeakRank;
+	// Month (1-12) with the highest LP gain — meaningful for a yearly recap.
+	bestMonth?: { month: number; lpGain: number };
+}
+
+export interface LeagueRecapStats extends CommonRecapStats {
+	averageKDA: { kills: number; deaths: number; assists: number };
+	averageScore: number;
+	averageDamage: number;
+	averageCSPerMin: number;
+	averageVisionPerMin: number;
+	totalCS: number;
+	totalPing: number;
+	averageTeamRank?: number;
+	averageTeamRankLabel?: string;
+	topChampions: CountedEntry[];
+}
+
+export interface TFTRecapStats extends CommonRecapStats {
+	averagePlacement: number;
+	averageLevel: number;
+	firstPlaces: number;
+	topTraits: CountedEntry[];
+}
+
+export const TOP_ENTRIES = 3;
+
+const sum = <T>(items: T[], value: (item: T) => number): number => items.reduce((total, item) => total + value(item), 0);
+
+export const getLongestWinStreak = (games: RecapGame[]): number => {
+	let longest = 0;
+	let current = 0;
+	for (const game of [...games].sort((a, b) => a.gameEndTimestamp - b.gameEndTimestamp)) {
+		current = game.win ? current + 1 : 0;
+		longest = Math.max(longest, current);
+	}
+	return longest;
+};
+
+export const getPeakRank = (games: RecapGame[]): PeakRank | undefined => {
+	let peak: PeakRank | undefined;
+	let peakValue = -1;
+	for (const { tierAfter, rankAfter, lpAfter } of games) {
+		if (!isKnownTier(tierAfter) || rankAfter == null || lpAfter == null) continue;
+		const value = getAbsoluteLP(tierAfter, rankAfter, lpAfter);
+		if (value > peakValue) {
+			peakValue = value;
+			peak = { tier: tierAfter, rank: rankAfter, leaguePoints: lpAfter };
+		}
+	}
+	return peak;
+};
+
+// Local-time month, consistent with the recap date ranges.
+export const getBestMonth = (games: RecapGame[]): { month: number; lpGain: number } | undefined => {
+	const byMonth = new Map<number, number>();
+	for (const game of games) {
+		const month = new Date(game.gameEndTimestamp).getMonth() + 1;
+		byMonth.set(month, (byMonth.get(month) ?? 0) + (game.lpGain ?? 0));
+	}
+	let best: { month: number; lpGain: number } | undefined;
+	for (const [month, lpGain] of byMonth) {
+		if (!best || lpGain > best.lpGain) best = { month, lpGain };
+	}
+	return best;
+};
+
+// Most frequent names (most games first, then best winrate), at most `limit`.
+export const getTopEntries = <T extends RecapGame>(games: T[], namesOf: (game: T) => string[], limit: number = TOP_ENTRIES): CountedEntry[] => {
+	const counts = new Map<string, { games: number; wins: number }>();
+	for (const game of games) {
+		for (const name of namesOf(game)) {
+			const entry = counts.get(name) ?? { games: 0, wins: 0 };
+			entry.games += 1;
+			if (game.win) entry.wins += 1;
+			counts.set(name, entry);
+		}
+	}
+	return [...counts.entries()]
+		.map(([name, { games: count, wins }]) => ({ name, games: count, winrate: (wins / count) * 100 }))
+		.sort((a, b) => b.games - a.games || b.winrate - a.winrate || a.name.localeCompare(b.name))
+		.slice(0, limit);
+};
+
+const calculateCommonStats = (games: RecapGame[]): CommonRecapStats => {
+	const totalGames = games.length;
+	const wins = games.filter(game => game.win).length;
+	return {
+		totalGames,
+		totalTimePlayed: sum(games, game => game.gameDurationSeconds),
+		totalLPGain: sum(games, game => game.lpGain ?? 0),
+		wins,
+		losses: totalGames - wins,
+		winrate: totalGames > 0 ? (wins / totalGames) * 100 : 0,
+		longestWinStreak: getLongestWinStreak(games),
+		peakRank: getPeakRank(games),
+		bestMonth: getBestMonth(games),
+	};
+};
+
+// `lang` only picks the language of the average team rank label.
+export const calculateLeagueStats = (games: RecapLeagueGame[], lang: string): LeagueRecapStats => {
+	const common = calculateCommonStats(games);
+	const { totalGames, totalTimePlayed } = common;
+	const minutesPlayed = totalTimePlayed / 60;
+
+	const teamRankPositions = games
+		.map(game => getTeamRankPositionFromLabel(game.teamRank))
+		.filter(position => position >= 0);
+	let averageTeamRank: number | undefined;
+	let averageTeamRankLabel: string | undefined;
+	if (teamRankPositions.length > 0) {
+		averageTeamRank = sum(teamRankPositions, position => position) / teamRankPositions.length;
+		const roundedPosition = Math.max(0, Math.min(4, Math.round(averageTeamRank)));
+		averageTeamRankLabel = getTeamRankLabelFromPosition(roundedPosition, lang);
+	}
+
+	const totalCS = sum(games, game => game.totalCS);
+	return {
+		...common,
+		averageKDA: {
+			kills: sum(games, game => game.kills) / totalGames,
+			deaths: sum(games, game => game.deaths) / totalGames,
+			assists: sum(games, game => game.assists) / totalGames,
+		},
+		averageScore: sum(games, game => game.scoreRating) / totalGames,
+		averageDamage: sum(games, game => game.damage) / totalGames,
+		averageCSPerMin: totalCS / minutesPlayed,
+		averageVisionPerMin: sum(games, game => game.visionScore) / minutesPlayed,
+		totalCS,
+		totalPing: sum(games, game => game.pings),
+		averageTeamRank,
+		averageTeamRankLabel,
+		topChampions: getTopEntries(games, game => [game.championName]),
+	};
+};
+
+export const splitTraits = (mainTraits: string | null): string[] =>
+	(mainTraits ?? '').split(',').map(trait => trait.trim()).filter(trait => trait.length > 0);
+
+export const calculateTFTStats = (games: RecapTFTGame[]): TFTRecapStats => {
+	const common = calculateCommonStats(games);
+	const { totalGames } = common;
+	return {
+		...common,
+		averagePlacement: sum(games, game => game.placement) / totalGames,
+		averageLevel: sum(games, game => game.level) / totalGames,
+		firstPlaces: games.filter(game => game.placement === 1).length,
+		topTraits: getTopEntries(games, game => splitTraits(game.mainTraits)),
+	};
+};
+
+export type RecapPeriod =
+	| { kind: 'month'; month: number; year: number } // month: 1-12
+	| { kind: 'year'; year: number };
+
+// Local-time [start, end) range of a recap period.
+export const getPeriodRange = (period: RecapPeriod): { start: Date; end: Date } =>
+	period.kind === 'month'
+		? { start: new Date(period.year, period.month - 1, 1), end: new Date(period.year, period.month, 1) }
+		: { start: new Date(period.year, 0, 1), end: new Date(period.year + 1, 0, 1) };
+
+export const describePeriod = (period: RecapPeriod): string =>
+	period.kind === 'month' ? `${period.month}/${period.year}` : `${period.year}`;
+
+// The period a scheduled recap covers: the month / year that just ended.
+export const getPreviousMonth = (now: Date): { month: number; year: number } =>
+	now.getMonth() === 0
+		? { month: 12, year: now.getFullYear() - 1 }
+		: { month: now.getMonth(), year: now.getFullYear() };

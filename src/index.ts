@@ -1,8 +1,7 @@
 
-import { CacheType, ChatInputCommandInteraction, Client, Events, GatewayIntentBits, Guild } from "discord.js";
+import { CacheType, ChatInputCommandInteraction, Events, Guild } from "discord.js";
 import cron from "node-cron";
 import { promises as fs } from "fs";
-import path from "path";
 import { inspect } from "util";
 import dotenv from 'dotenv';
 import { commands } from "./commands";
@@ -14,7 +13,11 @@ import { deployCommands } from "./deploy-commands";
 import { initDB } from './database/init_database';
 import { generateRecapOfTheDay, initLastDayInfo, trackPlayers } from "./tracking/tracking";
 import { RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE } from "./tracking/util";
-import { generateMonthlyRecap } from "./tracking/monthlyRecap";
+import { generateMonthlyRecap, generateYearlyRecap } from "./tracking/periodRecap";
+import { getPreviousMonth } from "./tracking/recapStats";
+import { runExclusive } from "./tracking/lock";
+import { client } from "./client";
+import { TACTICIAN_FILE_PATH } from "./paths";
 import { deleteAllPlayersOfServer, deleteServer } from "./database/databaseHelper";
 import logger from "./logger/logger";
 import { purgeOldGames } from "./tracking/purge";
@@ -25,15 +28,6 @@ dotenv.config({ quiet: true });
 // so the 6:33 recap doesn't depend on the host's timezone; set TZ in .env to
 // override.
 process.env.TZ ||= 'Europe/Paris';
-
-export const client = new Client({
-	// The bot only answers slash commands and posts to a channel: it never
-	// reads messages, so it needs neither GuildMessages nor the privileged
-	// MessageContent intent.
-	intents: [GatewayIntentBits.Guilds]
-});
-
-export const TACTICIAN_FILE_PATH = path.resolve(__dirname, "../tft-tactician.json");
 
 process.on('uncaughtException', (error, origin) => {
 	logger.error('💀 uncaughtException — bot va crasher', { error, origin });
@@ -64,14 +58,17 @@ client.once(Events.ClientReady, () => {
 			await initDB();
 			logger.info("Discord bot is ready! 🤖");
 
-			logger.info("Init LastDay start");
-			await initLastDayInfo(false);
-			logger.info("Init LastDay end");
+			// Startup snapshot + first tracking run, in the shared lock so a
+			// daily reset can't interleave with them.
+			await runExclusive(async () => {
+				logger.info("Init LastDay start");
+				await initLastDayInfo(false);
+				logger.info("Init LastDay end");
 
-			// First run for the tracker
-			logger.info("First tracking start");
-			await trackPlayers(true);
-			logger.info("First tracking end");
+				logger.info("First tracking start");
+				await trackPlayers(true);
+				logger.info("First tracking end");
+			});
 
 			// Tracking each 5 min
 			// noOverlap: a cycle can outlast 5 min under the Riot rate limit;
@@ -80,7 +77,7 @@ client.once(Events.ClientReady, () => {
 			const trackingTask = cron.schedule("*/5 * * * *", async () => {
 				try {
 					logger.info("Tracking start");
-					await trackPlayers(false);
+					await runExclusive(() => trackPlayers(false));
 					logger.info("Tracking end");
 				} catch (error) {
 					logger.error("❌ An error occurred during player tracking:", error);
@@ -103,25 +100,27 @@ client.once(Events.ClientReady, () => {
 			// Monthly recap - 1st of each month at 8:00
 			cron.schedule("0 8 1 * *", () => {
 				void (async () => {
+					const { month, year } = getPreviousMonth(new Date());
 					try {
-						const now = new Date();
-						// getMonth() returns 0-11 (current month, 0-indexed). The previous month is
-						// either getMonth() (Feb -> 1 -> January) or, in January, 12 of the previous year.
-						let previousMonth1Indexed: number;
-						let previousYear: number;
-						if (now.getMonth() === 0) {
-							previousMonth1Indexed = 12;
-							previousYear = now.getFullYear() - 1;
-						} else {
-							previousMonth1Indexed = now.getMonth();
-							previousYear = now.getFullYear();
-						}
-
-						logger.info(`📊 Generating monthly recap for ${previousMonth1Indexed}/${previousYear}...`);
-						await generateMonthlyRecap(previousMonth1Indexed, previousYear);
-						logger.info(`✅ Monthly recap for ${previousMonth1Indexed}/${previousYear} completed`);
+						logger.info(`📊 Generating monthly recap for ${month}/${year}...`);
+						await generateMonthlyRecap(month, year);
+						logger.info(`✅ Monthly recap for ${month}/${year} completed`);
 					} catch (error) {
 						logger.error(`❌ Failed to generate monthly recap:`, error);
+					}
+				})();
+			});
+
+			// Yearly recap - January 1st at 9:00, after December's monthly recap
+			cron.schedule("0 9 1 1 *", () => {
+				void (async () => {
+					const year = new Date().getFullYear() - 1;
+					try {
+						logger.info(`🎆 Generating yearly recap for ${year}...`);
+						await generateYearlyRecap(year);
+						logger.info(`✅ Yearly recap for ${year} completed`);
+					} catch (error) {
+						logger.error(`❌ Failed to generate yearly recap:`, error);
 					}
 				})();
 			});
@@ -144,7 +143,9 @@ client.once(Events.ClientReady, () => {
 	})();
 });
 
-const dailyRecapAndReset = async () => {
+// Runs in the shared lock: a tracking cycle in progress at 6:33 finishes
+// first, and the next one waits for the reset.
+const dailyRecapAndReset = () => runExclusive(async () => {
 	try {
 		logger.info("Generate recap of the day start");
 		await generateRecapOfTheDay();
@@ -157,7 +158,7 @@ const dailyRecapAndReset = async () => {
 	} catch (error) {
 		logger.error("❌ A fatal error occurred during daily recap and reset:", error);
 	}
-};
+});
 
 const updateTFTTacticianFile = async () => {
 	try {

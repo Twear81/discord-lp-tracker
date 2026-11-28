@@ -30,11 +30,27 @@ export const riotApiTft = new RiotApi({ key: process.env.RIOT_API_TFT!, rateLimi
 // Riot allocates the 100 req / 2 min quota per API key, and the bot holds
 // two keys (RIOT_API for LoL, RIOT_API_TFT for TFT). One limiter per key —
 // sharing a single one would halve the total available throughput.
+//
+// Defaults match a Riot development / personal key (20 req / s, 100 req /
+// 2 min). A production key has much higher limits: override them with
+// RIOT_RATE_LIMIT (requests per window), RIOT_RATE_WINDOW_MS and
+// RIOT_MIN_TIME_MS.
+const positiveIntFromEnv = (name: string, fallback: number): number => {
+	const value = Number(process.env[name]);
+	return Number.isInteger(value) && value > 0 ? value : fallback;
+};
+
+export const RATE_LIMIT = {
+	requests: positiveIntFromEnv('RIOT_RATE_LIMIT', 100),
+	windowMs: positiveIntFromEnv('RIOT_RATE_WINDOW_MS', 120_000),
+	minTimeMs: positiveIntFromEnv('RIOT_MIN_TIME_MS', 50),
+} as const;
+
 const makeLimiter = () => new Bottleneck({
-	minTime: 50, // 1 request per 50ms (ensures < 20 requests per second)
-	reservoir: 100, // Max 100 requests in 2 minutes
-	reservoirRefreshAmount: 100, // Reset to 100 requests
-	reservoirRefreshInterval: 120000, // Every 2 minutes
+	minTime: RATE_LIMIT.minTimeMs, // 50ms by default (< 20 requests per second)
+	reservoir: RATE_LIMIT.requests, // 100 requests…
+	reservoirRefreshAmount: RATE_LIMIT.requests,
+	reservoirRefreshInterval: RATE_LIMIT.windowMs, // …every 2 minutes by default
 });
 
 const limiters = {

@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, MessageFlags, SlashCommandIntegerOption, InteractionContextType, PermissionFlagsBits } from 'discord.js';
-import { generateMonthlyRecap } from '../tracking/monthlyRecap';
+import { generateMonthlyRecap } from '../tracking/periodRecap';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
 import { getCommandLang, replyCommandError } from './commandError';

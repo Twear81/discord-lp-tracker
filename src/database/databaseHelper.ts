@@ -6,7 +6,7 @@ import { Model, Op } from 'sequelize';
 import { GameQueueType, ManagedGameQueueType } from '../tracking/GameQueueType';
 import { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
 import logger from '../logger/logger';
-import { MIN_GAME_DURATION_SECONDS } from '../tracking/util';
+import { MIN_GAME_DURATION_SECONDS, RankSnapshot } from '../tracking/util';
 
 // SERVER PART
 export const addOrUpdateServer = async (serverId: string, channelId: string, flexToggle: boolean, tftToggle: boolean, lang: string): Promise<void> => {
@@ -292,17 +292,6 @@ const updatePlayerRank = async (playerToUpdate: Model | null, isCurrent: boolean
 	}
 };
 
-export const updatePlayerLastDate = async (serverId: string, puuid: string, queueType: GameQueueType, currentDate: Date): Promise<void> => {
-	const existingPlayer = await findPlayerByPuuid(serverId, puuid);
-	const playerToUpdate = await findPlayerToUpdate(existingPlayer, queueType);
-	await updatePlayerLastDateDatabase(playerToUpdate, currentDate);
-};
-
-const updatePlayerLastDateDatabase = async (playerToUpdate: Model | null, currentDate: Date): Promise<void> => {
-	if (!playerToUpdate) return;
-	await playerToUpdate.update({ lastDayDate: currentDate });
-};
-
 export const updatePlayerLastDayWinLose = async (serverId: string, puuid: string, queueType: GameQueueType, isWin: boolean): Promise<void> => {
 	const existingPlayer = await findPlayerByPuuid(serverId, puuid);
 	const playerToUpdate = await findPlayerToUpdate(existingPlayer, queueType);
@@ -321,26 +310,47 @@ const updatePlayerLastDayWinLoseDatabase = async (playerToUpdate: Model | null, 
 	await playerToUpdate.update({ lastDayWin: lastDayWin, lastDayLose: lastDayLose });
 };
 
-export const updatePlayerInfoCurrentAndLastForQueueType = async (serverId: string, puuid: string, queueType: GameQueueType, leaguePoints: number, rank: string, tier: string): Promise<void> => {
+export interface RankValue {
+	rank: string;
+	tier: string;
+	leaguePoints: number;
+}
+
+// Start-of-day snapshot the daily recap compares the current rank with
+// (null when the player is unranked in that queue). It deliberately leaves
+// current* / old* alone: those only move when a game is processed, otherwise
+// a game whose rank change Riot applied just before the reset would be
+// announced (and saved) as +0 LP.
+export const setLastDaySnapshotForQueueType = async (serverId: string, puuid: string, queueType: GameQueueType, rank: RankValue | null): Promise<void> => {
 	const existingPlayer = await findPlayerByPuuid(serverId, puuid);
-	const playerToUpdate = await findPlayerToUpdate(existingPlayer, queueType);
-	if (playerToUpdate == null) {
+	const row = await findPlayerToUpdate(existingPlayer, queueType);
+	if (row == null) {
 		throw new AppError(ErrorTypes.PLAYER_NOT_FOUND, 'Player not found');
 	}
+	await row.update({
+		lastDayRank: rank?.rank ?? null,
+		lastDayTier: rank?.tier ?? null,
+		lastDayLP: rank?.leaguePoints ?? null,
+		lastDayDate: new Date(),
+	});
+};
 
-	// Single row update, equivalent to the previous three separate calls
-	// (lastDay snapshot, current/old rotation, then lastDayDate stamp):
-	// the old* values are read from the row before anything is written.
-	await playerToUpdate.update({
-		lastDayRank: rank,
-		lastDayTier: tier,
-		lastDayLP: leaguePoints,
-		oldRank: playerToUpdate.dataValues.currentRank,
-		oldTier: playerToUpdate.dataValues.currentTier,
-		oldLP: playerToUpdate.dataValues.currentLP,
-		currentRank: rank,
-		currentTier: tier,
-		currentLP: leaguePoints,
+// First known rank of a queue row that has none yet (row backfilled after a
+// new queue type was added, or player ranked while the bot wasn't tracking
+// that queue): current and start-of-day snapshot, nothing before it.
+export const initializeRankForQueueType = async (serverId: string, puuid: string, queueType: GameQueueType, rank: RankValue): Promise<void> => {
+	const existingPlayer = await findPlayerByPuuid(serverId, puuid);
+	const row = await findPlayerToUpdate(existingPlayer, queueType);
+	if (row == null) {
+		throw new AppError(ErrorTypes.PLAYER_NOT_FOUND, 'Player not found');
+	}
+	await row.update({
+		currentRank: rank.rank,
+		currentTier: rank.tier,
+		currentLP: rank.leaguePoints,
+		lastDayRank: rank.rank,
+		lastDayTier: rank.tier,
+		lastDayLP: rank.leaguePoints,
 		lastDayDate: new Date(),
 	});
 };
@@ -371,6 +381,9 @@ export const listAllPlayerForSpecificServer = async (serverId: string): Promise<
 		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to list players');
 	}
 };
+
+export const countPlayersOfServer = async (serverId: string): Promise<number> =>
+	Player.count({ where: { serverid: serverId } });
 
 export const listAllPlayerForQueueInfoForSpecificServer = async (serverId: string, queueType: GameQueueType): Promise<PlayerForQueueInfo[]> => {
 	const players = await Player.findAll({ where: { serverid: serverId } });
@@ -505,13 +518,16 @@ export interface TFTGameInfo {
 // GAME DATABASE HELPERS
 
 export const saveLeagueGameToDatabase = async (
-	playerQueueInfo: PlayerForQueueInfo,
+	playerId: number,
+	// Rank before / after the game, or null for a game caught up after a
+	// downtime (only the rank after the latest game of the batch is known).
+	snapshot: RankSnapshot | null,
 	gameInfo: PlayerLeagueGameInfo,
 	riotMatchId: string,
-	lpGain: number,
+	lpGain: number | null,
 ): Promise<void> => {
 	try {
-		const { playerId, currentRank, currentTier, currentLP, oldRank, oldTier, oldLP } = playerQueueInfo;
+		const { currentRank = null, currentTier = null, currentLP = null, oldRank = null, oldTier = null, oldLP = null } = snapshot ?? {};
 		// Check if game already exists - use playerId + riotMatchId as unique combination
 		const existingGame = await LeagueGame.findOne({ where: { playerId, matchId: riotMatchId } });
 		if (existingGame) {
@@ -561,13 +577,16 @@ export const saveLeagueGameToDatabase = async (
 };
 
 export const saveTFTGameToDatabase = async (
-	playerQueueInfo: PlayerForQueueInfo,
+	playerId: number,
+	// Rank before / after the game, or null for a game caught up after a
+	// downtime (only the rank after the latest game of the batch is known).
+	snapshot: RankSnapshot | null,
 	gameInfo: PlayerTFTGameInfo,
 	riotMatchId: string,
-	lpGain: number,
+	lpGain: number | null,
 ): Promise<void> => {
 	try {
-		const { playerId, currentRank, currentTier, currentLP, oldRank, oldTier, oldLP } = playerQueueInfo;
+		const { currentRank = null, currentTier = null, currentLP = null, oldRank = null, oldTier = null, oldLP = null } = snapshot ?? {};
 		// Check if game already exists - use playerId + riotMatchId as unique combination
 		const existingGame = await TFTGame.findOne({ where: { playerId, matchId: riotMatchId } });
 		if (existingGame) {
@@ -610,12 +629,13 @@ export const saveTFTGameToDatabase = async (
 	}
 };
 
-// Shared WHERE clause for the monthly recap queries.
-const monthRangeWhere = (playerIds: number[], month: number, year: number) => ({
+// Shared WHERE clause for the recap queries: games of `playerIds` that ended
+// in [start, end), remakes excluded.
+const periodRangeWhere = (playerIds: number[], start: Date, end: Date) => ({
 	playerId: { [Op.in]: playerIds },
 	gameEndTimestamp: {
-		[Op.gte]: new Date(year, month - 1, 1).getTime(),
-		[Op.lte]: new Date(year, month, 0, 23, 59, 59).getTime(),
+		[Op.gte]: start.getTime(),
+		[Op.lt]: end.getTime(),
 	},
 	gameDurationSeconds: {
 		[Op.gte]: MIN_GAME_DURATION_SECONDS,
@@ -632,25 +652,23 @@ const groupGamesByPlayer = <T extends { playerId: number }>(games: T[]): Map<num
 	return byPlayer;
 };
 
-// One query per game table for all players of a server, grouped by playerId —
-// the monthly recap used to run one query per player per queue type (6x per
-// player) and filter by queue in JS.
-export const getLeagueGamesForPlayersInMonth = async (playerIds: number[], month: number, year: number): Promise<Map<number, LeagueGameInfo[]>> => {
+// One query per game table for all players of a server, grouped by playerId.
+export const getLeagueGamesForPlayersInRange = async (playerIds: number[], start: Date, end: Date): Promise<Map<number, LeagueGameInfo[]>> => {
 	try {
-		const games = await LeagueGame.findAll({ where: monthRangeWhere(playerIds, month, year) });
+		const games = await LeagueGame.findAll({ where: periodRangeWhere(playerIds, start, end) });
 		return groupGamesByPlayer(games.map(game => game.dataValues as LeagueGameInfo));
 	} catch (error) {
-		logger.error(`❌ Failed to get League games in ${month}/${year}:`, error);
+		logger.error(`❌ Failed to get League games between ${start.toISOString()} and ${end.toISOString()}:`, error);
 		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to get League games');
 	}
 };
 
-export const getTFTGamesForPlayersInMonth = async (playerIds: number[], month: number, year: number): Promise<Map<number, TFTGameInfo[]>> => {
+export const getTFTGamesForPlayersInRange = async (playerIds: number[], start: Date, end: Date): Promise<Map<number, TFTGameInfo[]>> => {
 	try {
-		const games = await TFTGame.findAll({ where: monthRangeWhere(playerIds, month, year) });
+		const games = await TFTGame.findAll({ where: periodRangeWhere(playerIds, start, end) });
 		return groupGamesByPlayer(games.map(game => game.dataValues as TFTGameInfo));
 	} catch (error) {
-		logger.error(`❌ Failed to get TFT games in ${month}/${year}:`, error);
+		logger.error(`❌ Failed to get TFT games between ${start.toISOString()} and ${end.toISOString()}:`, error);
 		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to get TFT games');
 	}
 };

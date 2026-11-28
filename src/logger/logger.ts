@@ -1,5 +1,6 @@
 import { createLogger, format, transports } from 'winston';
 import 'winston-daily-rotate-file'; // Required for the daily rotate transport
+import { inspect } from 'util';
 
 // --- File Transport Configuration ---
 const fileRotateTransport = new transports.DailyRotateFile({
@@ -30,7 +31,17 @@ const logger = createLogger({
 		new transports.Console({
 			format: format.combine(
 				format.colorize(), // Add colors for better visibility in the console
-				format.printf(info => `${info.timestamp} [${info.level}]: ${info.message}`)
+				// Also print the stack and any extra metadata (e.g. the
+				// `{ error, origin }` objects passed alongside a message), which
+				// would otherwise only reach the log file.
+				format.printf(({ timestamp, level, message, stack, ...meta }) => {
+					let line = `${timestamp} [${level}]: ${message}`;
+					if (stack) line += `\n${stack}`;
+					// Object.entries skips winston's internal Symbol keys.
+					const extra = Object.fromEntries(Object.entries(meta));
+					if (Object.keys(extra).length > 0) line += ` ${inspect(extra, { depth: 4, breakLength: Infinity })}`;
+					return line;
+				})
 			),
 		}),
 

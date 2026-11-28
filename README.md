@@ -28,6 +28,7 @@ The bot is built using:
 - ✅ Real-time match tracking (SoloQ, Flex, Clash, Ranked 5v5, TFT)
 - ✅ Daily performance recap for tracked players
 - ✅ Monthly recap (automatic on the 1st of each month or manual)
+- ✅ Yearly recap with peak rank, best win streak, best month and favorite champions / traits (automatic on January 1st or manual)
 - ✅ Leaderboard support
 - ✅ Toggle tracking per game mode (Flex / TFT)
 - ✅ Multilingual: English & French
@@ -51,6 +52,10 @@ Welcome! Here are the commands to use the bot properly:
 ### 🔹 Monthly Recap
 - `/monthlyrecap month:<month> year:<year>` : Manually generates a monthly recap for players.
 - 📢 On the 1st of each month, the bot automatically sends a recap of the previous month for all players.
+
+### 🔹 Yearly Recap
+- `/yearlyrecap year:<year>` : Manually generates a yearly recap (the current year gives the year to date).
+- 📢 On January 1st, the bot automatically sends the recap of the past year.
 
 ### 🔹 Daily Recap
 📢 Every morning, the bot sends a performance summary:
@@ -83,6 +88,13 @@ DISCORD_TOKEN=your_discord_bot_token
 DISCORD_CLIENTID=your_discord_clientid
 RIOT_API=your_riot_api_key
 RIOT_API_TFT=your_riot_api_tft_key
+
+# Optional
+# TZ=Europe/Paris                 # timezone of the crons and of the daily recap window
+# MAX_PLAYERS_PER_SERVER=30       # /addplayer cap per Discord server
+# RIOT_RATE_LIMIT=100             # Riot requests per window and per key (raise it with a production key)
+# RIOT_RATE_WINDOW_MS=120000
+# RIOT_MIN_TIME_MS=50
 ```
 Then, run the bot:
 ```bash

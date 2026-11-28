@@ -6,6 +6,8 @@ import {
 	getDurationString,
 	getPurgeCutoffDate,
 	getLPGainFromSnapshot,
+	getNewMatchIds,
+	planMatches,
 	isRankUpdatePending,
 	RANK_UPDATE_GRACE_MS,
 	isGameDurationValid,
@@ -32,10 +34,15 @@ describe('getAbsoluteLP', () => {
 		expect(getAbsoluteLP('DIAMOND', 'I', 0)).toBe(2700);
 	});
 
-	it('treats MASTER and above as a 2800+ band without divisions', () => {
+	it('treats MASTER and above as one continuous 2800+ ladder', () => {
 		expect(getAbsoluteLP('MASTER', 'I', 500)).toBe(2800 + 500);
-		expect(getAbsoluteLP('GRANDMASTER', 'I', 200)).toBe(2800 + 1000 + 200);
-		expect(getAbsoluteLP('CHALLENGER', 'I', 0)).toBe(2800 + 2000);
+		expect(getAbsoluteLP('GRANDMASTER', 'I', 520)).toBe(2800 + 520);
+		expect(getAbsoluteLP('CHALLENGER', 'I', 1200)).toBe(2800 + 1200);
+	});
+
+	it('does not count a MASTER -> GRANDMASTER promotion as +1000 LP', () => {
+		expect(calculateLPDifference('I', 'I', 'MASTER', 'GRANDMASTER', 499, 520)).toBe(21);
+		expect(calculateLPDifference('I', 'I', 'GRANDMASTER', 'MASTER', 505, 480)).toBe(-25);
 	});
 
 	it('returns 0 for unknown tier or division', () => {
@@ -176,5 +183,35 @@ describe('isRankUpdatePending', () => {
 	it('does not wait for unranked players or players in placements', () => {
 		expect(isRankUpdatePending(stored, undefined, endedFiveMinAgo, now)).toBe(false);
 		expect(isRankUpdatePending({ currentRank: null, currentTier: null, currentLP: null }, { rank: 'IV', tier: 'IRON', leaguePoints: 0 }, endedFiveMinAgo, now)).toBe(false);
+	});
+});
+
+describe('getNewMatchIds', () => {
+	it('returns nothing when the latest match is already known', () => {
+		expect(getNewMatchIds(['m3', 'm2', 'm1'], 'm3')).toEqual([]);
+	});
+
+	it('returns the matches played since the known one, oldest first', () => {
+		expect(getNewMatchIds(['m5', 'm4', 'm3', 'm2'], 'm3')).toEqual(['m4', 'm5']);
+	});
+
+	it('takes the whole list when the known match fell out of it', () => {
+		expect(getNewMatchIds(['m9', 'm8', 'm7'], 'm1')).toEqual(['m7', 'm8', 'm9']);
+	});
+
+	it('only takes the latest match when no match is known yet', () => {
+		expect(getNewMatchIds(['m2', 'm1'], null)).toEqual(['m2']);
+		expect(getNewMatchIds([], null)).toEqual([]);
+	});
+});
+
+describe('planMatches', () => {
+	it('gives the rank update to the latest game of each queue only', () => {
+		expect(planMatches(['SOLO', null, 'SOLO', 'FLEX', null])).toEqual(['catch-up', 'skip', 'latest', 'latest', 'skip']);
+	});
+
+	it('treats a single tracked game as the latest', () => {
+		expect(planMatches(['SOLO'])).toEqual(['latest']);
+		expect(planMatches([])).toEqual([]);
 	});
 });

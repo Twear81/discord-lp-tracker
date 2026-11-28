@@ -1,8 +1,8 @@
 import { TextChannel } from 'discord.js';
-import { getAllServer, listAllPlayerForSpecificServer, resetLastDayOfAllPlayer, getPlayerForQueueInfoForSpecificServer, listAllPlayerForQueueInfoForSpecificServer, updatePlayerGameNameAndTagLine, updatePlayerInfoCurrentAndLastForQueueType } from '../database/databaseHelper';
+import { getAllServer, listAllPlayerForSpecificServer, resetLastDayOfAllPlayer, getPlayerForQueueInfoForSpecificServer, listAllPlayerForQueueInfoForSpecificServer, updatePlayerGameNameAndTagLine, setLastDaySnapshotForQueueType, initializeRankForQueueType, RankValue } from '../database/databaseHelper';
 import { AppError, ErrorTypes } from '../error/error';
 import { getPlayerRankInfo, getTFTPlayerRankInfo, getAccountByPUUID } from '../riot';
-import { client } from '../index';
+import { client } from '../client';
 import { GameQueueType } from './GameQueueType';
 import { leagueGameProcessor, processGameType, tftGameProcessor } from './gameProcessors';
 import { generatePlayerRecapInfo, sendRecapMessage } from './sendMessage';
@@ -43,6 +43,30 @@ export const trackPlayers = async (firstRun: boolean): Promise<void> => {
 	logger.info('------------------------------------');
 };
 
+const LEAGUE_QUEUES: readonly GameQueueType[] = [GameQueueType.RANKED_SOLO_5x5, GameQueueType.RANKED_FLEX_SR, GameQueueType.RANKED_CLASH, GameQueueType.RANKED_5v5];
+const TFT_QUEUES: readonly GameQueueType[] = [GameQueueType.RANKED_TFT, GameQueueType.RANKED_TFT_DOUBLE_UP];
+
+const toRankValue = (entry: { queueType: string; rank?: string; tier?: string; leaguePoints?: number }): [GameQueueType, RankValue] | null => {
+	if (!(entry.queueType in GameQueueType) || entry.rank === undefined || entry.tier === undefined || entry.leaguePoints === undefined) {
+		return null;
+	}
+	return [GameQueueType[entry.queueType as keyof typeof GameQueueType], { rank: entry.rank, tier: entry.tier, leaguePoints: entry.leaguePoints }];
+};
+
+/**
+ * Takes the start-of-day rank snapshot of every queue row the daily recap
+ * will compare against.
+ *
+ * - Daily reset (`haveToResetLastDay`, right after the recap): the snapshot
+ *   is the rank the bot already knows. A game still waiting for Riot's rank
+ *   update is then processed afterwards and its LP lands in the new day.
+ * - Startup: rows without a snapshot for the current day (bot down at the
+ *   reset, new player…) take the rank Riot returns now — the games played
+ *   during the downtime are caught up by the first tracking run.
+ *
+ * current* / old* are never touched here, except to initialize a row that has
+ * no rank at all yet.
+ */
 export const initLastDayInfo = async (haveToResetLastDay: boolean): Promise<void> => {
 	logger.info('🔄 Starting initLastDayInfo cycle...');
 	try {
@@ -57,51 +81,60 @@ export const initLastDayInfo = async (haveToResetLastDay: boolean): Promise<void
 			const players = await listAllPlayerForSpecificServer(server.serverid);
 			if (players.length === 0) continue;
 
-			// Process each player concurrently. A failure on one player must
-			// not abort the rest, so we wrap each iteration in its own
-			// try/catch and drive the whole loop with allSettled.
-			const playerResults = await Promise.allSettled(
-				players.map(async (player) => {
-					// Account + LoL rank + TFT rank hits are all independent.
-					const [playerAccount, leagueRanks, tftRanks] = await Promise.all([
-						getAccountByPUUID(player.puuid, player.region),
-						getPlayerRankInfo(player.puuid, player.region),
-						getTFTPlayerRankInfo(player.tftpuuid, player.region),
-					]);
+			// A failure on one player must not abort the rest.
+			const playerResults = await Promise.allSettled(players.map(async (player) => {
+				// Independent Riot calls; each may fail on its own without
+				// preventing the snapshot of what the bot already knows.
+				const [account, leagueRanks, tftRanks] = await Promise.allSettled([
+					getAccountByPUUID(player.puuid, player.region),
+					getPlayerRankInfo(player.puuid, player.region),
+					getTFTPlayerRankInfo(player.tftpuuid, player.region),
+				]);
 
-					if (!playerAccount || !leagueRanks || !tftRanks) {
-						logger.error(`❌ Missing data for player ${player.puuid}.`);
-						return;
+				if (account.status === 'fulfilled') {
+					const { gameName, tagLine } = account.value;
+					if (gameName && tagLine && (gameName !== player.gameName || tagLine !== player.tagLine)) {
+						logger.info(`✏️ Updating name for ${player.gameName}#${player.tagLine} -> ${gameName}#${tagLine}...`);
+						await updatePlayerGameNameAndTagLine(server.serverid, player.puuid, gameName, tagLine);
 					}
+				}
 
-					// Update name and tagline if necessary
-					if (playerAccount.gameName !== player.gameName || playerAccount.tagLine !== player.tagLine) {
-						logger.info(`✏️ Updating name for ${player.gameName}#${player.tagLine}...`);
-						await updatePlayerGameNameAndTagLine(server.serverid, player.puuid, playerAccount.gameName!, playerAccount.tagLine!);
+				const queuesToUpdate: Array<{ queues: readonly GameQueueType[]; puuid: string; ranks: PromiseSettledResult<Array<Parameters<typeof toRankValue>[0]>> }> = [
+					{ queues: LEAGUE_QUEUES, puuid: player.puuid, ranks: leagueRanks },
+					{ queues: TFT_QUEUES, puuid: player.tftpuuid, ranks: tftRanks },
+				];
+
+				for (const { queues, puuid, ranks } of queuesToUpdate) {
+					if (ranks.status === 'rejected') {
+						logger.warn(`⚠️ Could not fetch ranks for ${player.gameName}#${player.tagLine}, using the stored ones.`, ranks.reason);
 					}
+					const fetched = new Map(ranks.status === 'fulfilled'
+						? ranks.value.map(toRankValue).filter((entry): entry is [GameQueueType, RankValue] => entry !== null)
+						: []);
 
-					// Each rank entry writes to a different queue row, so they
-					// can be processed in parallel. allSettled preserves the
-					// previous behavior (a single bad rank doesn't kill the rest).
-					const combinedRanks = [...leagueRanks, ...tftRanks];
-					const rankUpdates = combinedRanks.map(async (rankInfo) => {
-						if (!(rankInfo.queueType in GameQueueType) || rankInfo.leaguePoints === undefined || rankInfo.rank === undefined || rankInfo.tier === undefined) {
-							logger.warn(`❌ Missing rank ou queue data for player ${player.puuid}.`);
-							return;
+					for (const queueType of queues) {
+						const row = await getPlayerForQueueInfoForSpecificServer(server.serverid, puuid, queueType);
+						const fetchedRank = fetched.get(queueType);
+
+						if (row.currentTier == null && fetchedRank) {
+							await initializeRankForQueueType(server.serverid, puuid, queueType, fetchedRank);
+							continue;
 						}
-						const queueType = GameQueueType[rankInfo.queueType as keyof typeof GameQueueType];
-						const playerQueueInfo = await getPlayerForQueueInfoForSpecificServer(server.serverid, player.puuid, queueType);
 
-						const shouldUpdate = playerQueueInfo.lastDayDate == null || !isTimestampInRecapRange(playerQueueInfo.lastDayDate.valueOf());
-						logger.info(`Should update: ${shouldUpdate}, for rank ${rankInfo.rank} and tier ${rankInfo.tier} and ${rankInfo.leaguePoints} lp`);
+						const hasTodaySnapshot = row.lastDayDate != null && isTimestampInRecapRange(row.lastDayDate.valueOf());
+						if (hasTodaySnapshot) continue;
 
-						if (shouldUpdate) {
-							await updatePlayerInfoCurrentAndLastForQueueType(server.serverid, player.puuid, queueType, rankInfo.leaguePoints, rankInfo.rank, rankInfo.tier);
+						if (haveToResetLastDay || ranks.status === 'rejected') {
+							const stored = row.currentTier != null && row.currentRank != null && row.currentLP != null
+								? { rank: row.currentRank, tier: row.currentTier, leaguePoints: row.currentLP }
+								: null;
+							await setLastDaySnapshotForQueueType(server.serverid, puuid, queueType, stored);
+						} else {
+							await setLastDaySnapshotForQueueType(server.serverid, puuid, queueType, fetchedRank ?? null);
 						}
-					});
-					await Promise.allSettled(rankUpdates);
-				}),
-			);
+					}
+				}
+			}));
 
 			for (const [index, result] of playerResults.entries()) {
 				if (result.status === 'rejected') {

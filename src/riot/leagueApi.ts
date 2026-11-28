@@ -2,6 +2,7 @@ import { Constants } from "twisted";
 import { AppError, ErrorTypes } from "../error/error";
 import { GameQueueType } from "../tracking/GameQueueType";
 import logger from "../logger/logger";
+import { MATCH_HISTORY_DEPTH } from "../tracking/util";
 import { lolApi, riotApiLol, riotCached, TTL } from "./config";
 import { regionToPlatform } from "./region";
 import { PlayerLeagueGameInfo } from "./types";
@@ -117,19 +118,20 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 }
 
 // MatchV5: list(puuid, region, query) -> ApiResponseDTO<string[]>
+// Newest first, MATCH_HISTORY_DEPTH ids (one request whatever the count).
 // Cached 60s (TTL.MATCH_IDS_MS) so every server of a tracking cycle shares
 // one call per player.
-export async function getLastRankedLeagueMatch(puuid: string, region: string): Promise<string[]> {
+export async function getRecentLeagueMatchIds(puuid: string, region: string): Promise<string[]> {
 	try {
 		const cluster = Constants.regionToRegionGroup(regionToPlatform(region));
-		const query = { count: 1 };
+		const query = { count: MATCH_HISTORY_DEPTH };
 		return await riotCached('lol',
 			`matchV5|list|${puuid}|${cluster}`,
 			TTL.MATCH_IDS_MS,
 			() => lolApi.MatchV5.list(puuid, cluster, query),
 		);
 	} catch (error) {
-		logger.error(`Riot API Error (getLastRankedLeagueMatch):`, error);
+		logger.error(`Riot API Error (getRecentLeagueMatchIds):`, error);
 		throw new AppError(ErrorTypes.LASTMATCH_NOT_FOUND, `No last match found for player ${puuid} for region ${region}`);
 	}
 }

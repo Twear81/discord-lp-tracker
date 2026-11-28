@@ -2,6 +2,7 @@ import { Constants } from "twisted";
 import { AppError, ErrorTypes } from "../error/error";
 import { GameQueueType } from "../tracking/GameQueueType";
 import logger from "../logger/logger";
+import { MATCH_HISTORY_DEPTH } from "../tracking/util";
 import { riotApiTft, riotCached, tftApi, TTL } from "./config";
 import { regionToPlatform } from "./region";
 import { PlayerTFTGameInfo } from "./types";
@@ -96,18 +97,19 @@ export async function getTFTGameDetailForCurrentPlayer(puuid: string, gameID: st
 }
 
 // TftMatch: list(puuid, region, query) -> ApiResponseDTO<string[]>
-// Cached 60s (TTL.MATCH_IDS_MS), like the League matchlist.
-export async function getLastTFTMatch(puuid: string, region: string): Promise<string[]> {
+// Newest first, MATCH_HISTORY_DEPTH ids. Cached 60s (TTL.MATCH_IDS_MS), like
+// the League matchlist.
+export async function getRecentTFTMatchIds(puuid: string, region: string): Promise<string[]> {
 	try {
 		const cluster = Constants.regionToRegionGroup(regionToPlatform(region));
-		const query = { count: 1 };
+		const query = { count: MATCH_HISTORY_DEPTH };
 		return await riotCached('tft',
 			`tftMatch|list|${puuid}|${cluster}`,
 			TTL.MATCH_IDS_MS,
 			() => tftApi.Match.list(puuid, cluster, query),
 		);
 	} catch (error) {
-		logger.error(`Riot API Error (getLastTFTMatch):`, error);
+		logger.error(`Riot API Error (getRecentTFTMatchIds):`, error);
 		throw new AppError(ErrorTypes.LASTMATCH_NOT_FOUND, `No last tft match found for player ${puuid} for region ${region}`);
 	}
 }

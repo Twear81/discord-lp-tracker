@@ -1,5 +1,5 @@
 import { promises as fs } from "fs";
-import { TACTICIAN_FILE_PATH } from "..";
+import { TACTICIAN_FILE_PATH } from "../paths";
 import logger from "../logger/logger";
 import { getLatestDDragonVersion } from "./ddragon";
 
@@ -70,6 +70,9 @@ export async function getLittleLegendIconUrl(skinId: number): Promise<string> {
 		return "";
 	}
 
-	const latestVersion = await getLatestDDragonVersion();
+	const latestVersion = await getLatestDDragonVersion().catch(() => null);
+	if (!latestVersion) {
+		return "";
+	}
 	return `https://ddragon.leagueoflegends.com/cdn/${latestVersion}/img/tft-tactician/${tactician.image.full}`;
 }

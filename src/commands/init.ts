@@ -35,6 +35,27 @@ export const data = new SlashCommandBuilder()
 			)
 	);
 
+const REQUIRED_CHANNEL_PERMISSIONS = [
+	PermissionFlagsBits.ViewChannel,
+	PermissionFlagsBits.SendMessages,
+	PermissionFlagsBits.EmbedLinks,
+];
+
+// Names of the permissions the bot lacks in the channel. Returns [] when the
+// check itself can't be done (guild not cached…), so it never blocks /init.
+const getMissingChannelPermissions = async (interaction: ChatInputCommandInteraction, channelId: string): Promise<string[]> => {
+	if (!interaction.inCachedGuild()) return [];
+	try {
+		const channel = await interaction.guild.channels.fetch(channelId);
+		const me = interaction.guild.members.me ?? await interaction.guild.members.fetchMe();
+		const permissions = channel?.permissionsFor(me);
+		return permissions ? permissions.missing(REQUIRED_CHANNEL_PERMISSIONS) : [];
+	} catch (error) {
+		logger.warn(`⚠️ Could not check the bot permissions in channel ${channelId}:`, error);
+		return [];
+	}
+};
+
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const lang: string = interaction.options.getString('lang', true);
 	const t = getTranslations(lang);
@@ -44,6 +65,17 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 		const channelId: string = channel.id;
 		const flexToggle: boolean = interaction.options.getBoolean('flextoggle', true);
 		const tftToggle: boolean = interaction.options.getBoolean('tfttoggle', true);
+
+		// Every notification and recap is posted there: refuse a channel the
+		// bot can't write to instead of failing silently later.
+		const missingPermissions = await getMissingChannelPermissions(interaction, channelId);
+		if (missingPermissions.length > 0) {
+			await interaction.reply({
+				content: t.commands.initMissingPermissions(channel.name ?? channelId, missingPermissions.join(', ')),
+				flags: MessageFlags.Ephemeral,
+			});
+			return;
+		}
 
 		await addOrUpdateServer(serverId, channelId, flexToggle, tftToggle, lang);
 

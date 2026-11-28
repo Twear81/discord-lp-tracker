@@ -1,10 +1,10 @@
 import { TextChannel } from 'discord.js';
-import { updatePlayerLastGameId, updatePlayerCurrentOrLastDayRank, PlayerInfo, updatePlayerLastDayWinLose, getPlayerForQueueInfoForSpecificServer, ServerInfo, saveTFTGameToDatabase, saveLeagueGameToDatabase, PlayerForQueueInfo } from '../database/databaseHelper';
-import { getLeagueGameDetailForCurrentPlayer, getLastRankedLeagueMatch, getLastTFTMatch, getPlayerRankInfo, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, PlayerTFTGameInfo, PlayerLeagueGameInfo } from '../riot';
-import { client } from '../index';
+import { updatePlayerLastGameId, updatePlayerCurrentOrLastDayRank, PlayerInfo, updatePlayerLastDayWinLose, getPlayerForQueueInfoForSpecificServer, ServerInfo, saveTFTGameToDatabase, saveLeagueGameToDatabase } from '../database/databaseHelper';
+import { getLeagueGameDetailForCurrentPlayer, getRecentLeagueMatchIds, getRecentTFTMatchIds, getPlayerRankInfo, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, PlayerTFTGameInfo, PlayerLeagueGameInfo } from '../riot';
+import { client } from '../client';
 import { GameQueueType, ManagedGameQueueType } from './GameQueueType';
 import { sendLeagueGameResultMessage, sendTFTGameResultMessage } from './sendMessage';
-import { getLPGainFromSnapshot, isGameDurationValid, isRankUpdatePending, isTimestampInRecapRange } from './util';
+import { getLPGainFromSnapshot, getNewMatchIds, planMatches, isGameDurationValid, isRankUpdatePending, isTimestampInRecapRange, RankSnapshot } from './util';
 import logger from '../logger/logger';
 import { AppError, ErrorTypes } from '../error/error';
 
@@ -34,12 +34,13 @@ interface GameProcessor<TGame extends TrackedGame> {
 	managedQueueType: ManagedGameQueueType;
 	getPUUID(player: PlayerInfo): string;
 	getLastGameId(player: PlayerInfo): string | null;
-	getLastMatches(puuid: string, region: string): Promise<string[]>;
+	// Newest first.
+	getRecentMatchIds(puuid: string, region: string): Promise<string[]>;
 	// Throws AppError(UNTRACKED_QUEUE) for matches outside the tracked queues.
 	fetchGame(puuid: string, matchId: string, region: string, lang: string): Promise<TGame>;
 	isQueueEnabled(server: ServerInfo, queueType: GameQueueType): boolean;
 	fetchRanks(puuid: string, region: string): Promise<RankEntry[]>;
-	saveGame(playerQueueInfo: PlayerForQueueInfo, game: TGame, matchId: string, lpGain: number): Promise<void>;
+	saveGame(playerId: number, snapshot: RankSnapshot | null, game: TGame, matchId: string, lpGain: number | null): Promise<void>;
 	sendResult: ResultSender<TGame>;
 }
 
@@ -48,9 +49,9 @@ export const leagueGameProcessor: GameProcessor<PlayerLeagueGameInfo> = {
 	managedQueueType: ManagedGameQueueType.LEAGUE,
 	getPUUID: (player) => player.puuid,
 	getLastGameId: (player) => player.lastGameID,
-	// Single API call: fetch the player's most recent match (any type). Its
+	// Single API call for the player's recent matches (any type). Their
 	// queueId is then checked against the tracked queues in fetchGame.
-	getLastMatches: (puuid, region) => getLastRankedLeagueMatch(puuid, region),
+	getRecentMatchIds: getRecentLeagueMatchIds,
 	fetchGame: getLeagueGameDetailForCurrentPlayer,
 	// SoloQ, Clash and Ranked 5v5 are always tracked; Flex follows the server toggle.
 	isQueueEnabled: (server, queueType) => queueType !== GameQueueType.RANKED_FLEX_SR || server.flextoggle,
@@ -64,7 +65,7 @@ export const tftGameProcessor: GameProcessor<PlayerTFTGameInfo> = {
 	managedQueueType: ManagedGameQueueType.TFT,
 	getPUUID: (player) => player.tftpuuid,
 	getLastGameId: (player) => player.lastTFTGameID,
-	getLastMatches: (puuid, region) => getLastTFTMatch(puuid, region),
+	getRecentMatchIds: getRecentTFTMatchIds,
 	fetchGame: getTFTGameDetailForCurrentPlayer,
 	// The TFT processor only runs on servers with tfttoggle on (trackPlayers).
 	isQueueEnabled: () => true,
@@ -73,41 +74,103 @@ export const tftGameProcessor: GameProcessor<PlayerTFTGameInfo> = {
 	sendResult: sendTFTGameResultMessage,
 };
 
-async function handleNewGame<TGame extends TrackedGame>(processor: GameProcessor<TGame>, server: ServerInfo, player: PlayerInfo, matchId: string, firstRun: boolean): Promise<void> {
-	const tag = `[${processor.gameName}]`;
-	const puuid = processor.getPUUID(player);
-	logger.info(`➡️ ${tag} New match ${matchId} found for player ${player.gameName}#${player.tagLine} on server ${server.serverid}.`);
+type FetchedMatch<TGame> =
+	| { matchId: string; status: 'tracked'; game: TGame }
+	| { matchId: string; status: 'skipped'; reason: string };
 
-	// Remember the match so the next cycles don't process it again.
-	const markAsProcessed = () => updatePlayerLastGameId(server.serverid, puuid, matchId, processor.managedQueueType);
-
-	// 1. Fetch the game, skipping the ones we don't report
+// Fetches a new match and classifies it: games outside the tracked queues,
+// in a queue disabled on this server, or remakes are only marked as seen.
+async function fetchMatch<TGame extends TrackedGame>(processor: GameProcessor<TGame>, server: ServerInfo, player: PlayerInfo, matchId: string): Promise<FetchedMatch<TGame>> {
 	let game: TGame;
 	try {
-		game = await processor.fetchGame(puuid, matchId, player.region, server.lang);
+		game = await processor.fetchGame(processor.getPUUID(player), matchId, player.region, server.lang);
 	} catch (error) {
 		if (error instanceof AppError && error.type === ErrorTypes.UNTRACKED_QUEUE) {
-			logger.info(`${tag} Skipping non-tracked queue match ${matchId} for player ${player.gameName}.`);
-			await markAsProcessed();
-			return;
+			return { matchId, status: 'skipped', reason: 'non-tracked queue' };
 		}
 		throw error;
 	}
-
 	if (!processor.isQueueEnabled(server, game.queueType)) {
-		logger.info(`${tag} Skipping ${game.queueType} match ${matchId} for player ${player.gameName} (disabled on this server).`);
-		await markAsProcessed();
-		return;
+		return { matchId, status: 'skipped', reason: `${game.queueType} disabled on this server` };
 	}
-
 	// Remakes / cancelled games (shorter than MIN_GAME_DURATION_SECONDS)
 	if (!isGameDurationValid(game.gameDurationSeconds)) {
-		logger.info(`${tag} Skipping remake/cancelled match ${matchId} for player ${player.gameName} (${game.gameDurationSeconds}s).`);
-		await markAsProcessed();
-		return;
+		return { matchId, status: 'skipped', reason: `remake/cancelled (${game.gameDurationSeconds}s)` };
+	}
+	return { matchId, status: 'tracked', game };
+}
+
+/**
+ * Processes the matches a player played since the last known one, oldest
+ * first, moving lastGameID forward after each so a failure resumes where it
+ * stopped.
+ *
+ * Riot only exposes the *current* rank, so a rank change can only be
+ * attributed to the latest game of each queue in the batch: that one gets the
+ * full treatment (rank update, LP gain, notification). Older games of the
+ * same queue — only possible after a downtime — are counted and saved for the
+ * recaps without LP; the LP gain of the latest game then covers them all, so
+ * the monthly / yearly LP totals stay right.
+ */
+async function handleNewMatches<TGame extends TrackedGame>(processor: GameProcessor<TGame>, server: ServerInfo, player: PlayerInfo, newMatchIds: string[], firstRun: boolean): Promise<void> {
+	const tag = `[${processor.gameName}]`;
+	const puuid = processor.getPUUID(player);
+	logger.info(`➡️ ${tag} ${newMatchIds.length} new match(es) for player ${player.gameName}#${player.tagLine} on server ${server.serverid}: ${newMatchIds.join(', ')}.`);
+
+	// A failed fetch ends the batch there: the following matches are retried
+	// next cycle, after it.
+	const matches: FetchedMatch<TGame>[] = [];
+	for (const matchId of newMatchIds) {
+		try {
+			matches.push(await fetchMatch(processor, server, player, matchId));
+		} catch (error) {
+			logger.error(`❌ ${tag} Failed to fetch match ${matchId} for player ${player.gameName}, retrying next cycle:`, error);
+			break;
+		}
 	}
 
-	// 2. Update the daily counters and the rank
+	const plans = planMatches(matches.map(match => match.status === 'tracked' ? match.game.queueType : null));
+
+	for (const [index, match] of matches.entries()) {
+		const markAsProcessed = () => updatePlayerLastGameId(server.serverid, puuid, match.matchId, processor.managedQueueType);
+
+		if (match.status === 'skipped') {
+			logger.info(`${tag} Skipping match ${match.matchId} for player ${player.gameName}: ${match.reason}.`);
+			await markAsProcessed();
+			continue;
+		}
+
+		if (plans[index] === 'catch-up') {
+			await catchUpGame(processor, server, player, match.matchId, match.game);
+			await markAsProcessed();
+			continue;
+		}
+
+		const done = await handleLatestGame(processor, server, player, match.matchId, match.game, firstRun, markAsProcessed);
+		if (!done) {
+			// Rank not updated by Riot yet: stop here so this game and the
+			// next ones are processed again, in order, next cycle.
+			return;
+		}
+	}
+}
+
+// A game followed by a more recent one of the same queue in the batch.
+async function catchUpGame<TGame extends TrackedGame>(processor: GameProcessor<TGame>, server: ServerInfo, player: PlayerInfo, matchId: string, game: TGame): Promise<void> {
+	const puuid = processor.getPUUID(player);
+	logger.info(`[${processor.gameName}] Catching up on match ${matchId} for player ${player.gameName} (no LP: a later game of the same queue follows).`);
+	if (isTimestampInRecapRange(game.gameEndTimestamp)) {
+		await updatePlayerLastDayWinLose(server.serverid, puuid, game.queueType, game.win);
+	}
+	await processor.saveGame(player.id, null, game, matchId, null);
+}
+
+// Returns false when Riot hasn't applied the LP change yet (nothing written).
+async function handleLatestGame<TGame extends TrackedGame>(processor: GameProcessor<TGame>, server: ServerInfo, player: PlayerInfo, matchId: string, game: TGame, firstRun: boolean, markAsProcessed: () => Promise<void>): Promise<boolean> {
+	const tag = `[${processor.gameName}]`;
+	const puuid = processor.getPUUID(player);
+
+	// 1. Update the daily counters and the rank
 	const rankStats = await processor.fetchRanks(puuid, player.region);
 	const rankStat = rankStats.find(r => r.queueType === game.queueType);
 
@@ -118,7 +181,7 @@ async function handleNewGame<TGame extends TrackedGame>(processor: GameProcessor
 		const storedRank = await getPlayerForQueueInfoForSpecificServer(server.serverid, puuid, game.queueType);
 		if (isRankUpdatePending(storedRank, rankStat, game.gameEndTimestamp, Date.now())) {
 			logger.info(`${tag} Rank of ${player.gameName} not updated by Riot yet for match ${matchId}, retrying next cycle.`);
-			return;
+			return false;
 		}
 	}
 
@@ -139,15 +202,15 @@ async function handleNewGame<TGame extends TrackedGame>(processor: GameProcessor
 		logger.warn(`${tag} Can't compute the LP gain of match ${matchId}: missing rank before or after.`);
 	}
 
-	// 3. Save the game for the monthly recap — before the first-run / channel
-	// checks below, so a game detected at startup or on a server whose channel
-	// was deleted still counts.
-	await processor.saveGame(playerQueueInfo, game, matchId, lpGain ?? 0);
+	// 2. Save the game for the recaps — before the first-run / channel checks
+	// below, so a game detected at startup or on a server whose channel was
+	// deleted still counts.
+	await processor.saveGame(player.id, playerQueueInfo, game, matchId, lpGain ?? 0);
 
-	// 4. Notify
+	// 3. Notify
 	if (firstRun) {
 		logger.info(`${tag} First run: skipping notification for ${player.gameName}.`);
-		return;
+		return true;
 	}
 
 	// channels.fetch() throws (Unknown Channel) instead of returning null when
@@ -157,7 +220,7 @@ async function handleNewGame<TGame extends TrackedGame>(processor: GameProcessor
 		channel = await client.channels.fetch(server.channelid) as TextChannel;
 	} catch (error) {
 		logger.error(`❌ ${tag} Failed to find channel with ID ${server.channelid} for server ${server.serverid}.`, error);
-		return;
+		return true;
 	}
 
 	await processor.sendResult(
@@ -175,6 +238,7 @@ async function handleNewGame<TGame extends TrackedGame>(processor: GameProcessor
 		server.lang,
 	);
 	logger.info(`✅ ${tag} Notification sent to channel ${channel.id} for player ${player.gameName}.`);
+	return true;
 }
 
 export async function processGameType<TGame extends TrackedGame>(server: ServerInfo, players: PlayerInfo[], processor: GameProcessor<TGame>, firstRun: boolean): Promise<void> {
@@ -183,31 +247,26 @@ export async function processGameType<TGame extends TrackedGame>(server: ServerI
 	const matchRequests = players.map(player => {
 		const puuid = processor.getPUUID(player);
 		if (!puuid) {
-			return Promise.resolve({ player, matchIds: [] });
+			return Promise.resolve({ player, matchIds: [] as string[] });
 		}
-		return processor.getLastMatches(puuid, player.region)
+		return processor.getRecentMatchIds(puuid, player.region)
 			.then(matchIds => ({ player, matchIds }))
 			.catch(error => {
 				logger.error(`❌ Failed to fetch ${processor.gameName} matches for ${player.gameName}:`, error);
-				return { player, matchIds: [] }; // Return empty result to not block others
+				return { player, matchIds: [] as string[] }; // Return empty result to not block others
 			});
 	});
 
 	const results = await Promise.all(matchRequests);
 
-	for (const result of results) {
-		const { player, matchIds } = result;
-		if (matchIds.length === 0) continue;
+	for (const { player, matchIds } of results) {
+		const newMatchIds = getNewMatchIds(matchIds, processor.getLastGameId(player));
+		if (newMatchIds.length === 0) continue;
 
-		const latestMatchId = matchIds[0];
-		const lastGameIdInDb = processor.getLastGameId(player);
-
-		if (latestMatchId !== lastGameIdInDb) {
-			try {
-				await handleNewGame(processor, server, player, latestMatchId, firstRun);
-			} catch (error) {
-				logger.error(`❌❌ Critical error processing ${processor.gameName} match ${latestMatchId} for player ${player.gameName}:`, error);
-			}
+		try {
+			await handleNewMatches(processor, server, player, newMatchIds, firstRun);
+		} catch (error) {
+			logger.error(`❌❌ Critical error processing ${processor.gameName} matches ${newMatchIds.join(', ')} for player ${player.gameName}:`, error);
 		}
 	}
 }

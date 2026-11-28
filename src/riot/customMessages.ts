@@ -300,7 +300,7 @@ export function generateLeagueCustomMessage(
 	lang: string,
 ): string | undefined {
 	const teamRankLabel = getTeamLevelFromMatch(allParticipants, gameDurationSeconds, participant.puuid, lang);
-	const teamRankPosition = getTeamRankPositionFromLabel(teamRankLabel, lang);
+	const teamRankPosition = getTeamRankPositionFromLabel(teamRankLabel);
 
 	const info: LoLMessageInfo = {
 		championName: participant.championName,

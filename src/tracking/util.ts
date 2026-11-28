@@ -43,6 +43,45 @@ export const isRankUpdatePending = (
 	return fetched.tier === stored.currentTier && fetched.rank === stored.currentRank && fetched.leaguePoints === stored.currentLP;
 };
 
+// How many recent match ids each tracking cycle asks Riot for. A match list
+// costs one request whatever its length, and only the ids that are actually
+// new trigger a match-detail call: the depth lets a cycle catch up on the
+// games played while the bot was down instead of only seeing the last one.
+export const MATCH_HISTORY_DEPTH = 10;
+
+/**
+ * Match ids (newest first, as Riot returns them) that came after
+ * `lastKnownId`, in chronological order. Without a known id only the latest
+ * match is new (same as when the player was added); when the known id is no
+ * longer in the list, every listed match is.
+ */
+export const getNewMatchIds = (matchIds: string[], lastKnownId: string | null): string[] => {
+	if (matchIds.length === 0) return [];
+	if (lastKnownId == null) return [matchIds[0]];
+	const knownIndex = matchIds.indexOf(lastKnownId);
+	const newIds = knownIndex === -1 ? matchIds : matchIds.slice(0, knownIndex);
+	return [...newIds].reverse();
+};
+
+export type MatchPlan = 'skip' | 'catch-up' | 'latest';
+
+/**
+ * What to do with each new match of a batch, given its queue in
+ * chronological order (null for a match that isn't tracked). Riot only
+ * returns the current rank, so only the latest game of each queue can get it
+ * (and the LP gain, and the notification); the older ones are caught up.
+ */
+export const planMatches = <Q>(queues: Array<Q | null>): MatchPlan[] => {
+	const lastIndexByQueue = new Map<Q, number>();
+	queues.forEach((queue, index) => {
+		if (queue !== null) lastIndexByQueue.set(queue, index);
+	});
+	return queues.map((queue, index) => {
+		if (queue === null) return 'skip';
+		return lastIndexByQueue.get(queue) === index ? 'latest' : 'catch-up';
+	});
+};
+
 export const isGameDurationValid = (durationSeconds: number): boolean => durationSeconds >= MIN_GAME_DURATION_SECONDS;
 
 export function isTimestampInRecapRange(timestamp: number): boolean {
@@ -97,17 +136,23 @@ export const getLPGainFromSnapshot = (snapshot: RankSnapshot): number | null => 
 	return calculateLPDifference(oldRank, currentRank, oldTier!, currentTier!, oldLP!, currentLP!);
 };
 
+export const TIER_ORDER: readonly string[] = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"];
+
+export const isKnownTier = (tier: string | null | undefined): tier is string => tier != null && TIER_ORDER.includes(tier.toUpperCase());
+
 export const getAbsoluteLP = (tier: string, rank: string, lp: number): number => {
-	const tierOrder: string[] = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"];
 	const rankOrder: string[] = ["IV", "III", "II", "I"];
 
-	const tierIndex = tierOrder.indexOf(tier.toUpperCase());
+	const tierIndex = TIER_ORDER.indexOf(tier.toUpperCase());
 	const rankIndex = rankOrder.indexOf(rank.toUpperCase());
 
 	if (tierIndex === -1 || rankIndex === -1) return 0; // Safety check for invalid values
 
-	if (tierIndex >= 7) { // MASTER and above have no fixed ranks
-		return 2800 + (tierIndex - 7) * 1000 + lp;
+	// MASTER, GRANDMASTER and CHALLENGER share one continuous LP ladder (a
+	// GM at 520 LP has 520 LP, not 1520): the tier only reflects a ranking
+	// threshold, so it must not add an offset of its own.
+	if (tierIndex >= 7) {
+		return 2800 + lp;
 	}
 
 	return tierIndex * 400 + rankIndex * 100 + lp;

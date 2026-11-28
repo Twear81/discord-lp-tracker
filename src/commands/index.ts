@@ -8,6 +8,7 @@ import * as language from "./language";
 import * as leaderboard from "./leaderboard";
 import * as list from "./list";
 import * as monthlyrecap from "./monthlyRecap";
+import * as yearlyrecap from "./yearlyRecap";
 
 export const commands = {
 	init,
@@ -19,5 +20,6 @@ export const commands = {
 	language,
 	leaderboard,
 	list,
-	monthlyrecap
+	monthlyrecap,
+	yearlyrecap
 };
