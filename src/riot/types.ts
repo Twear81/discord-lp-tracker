@@ -32,7 +32,8 @@ export interface PlayerLeagueGameInfo {
 	visionScore: number;
 	pings: number;
 	scoreRating: number;
-	teamRank: string;
+	// 0 = best of the team by score; null when unknown.
+	teamRankPosition: number | null;
 	championId: number;
 	championName: string;
 	participantNumber: number;

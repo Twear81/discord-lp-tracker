@@ -133,4 +133,10 @@ dist
 LocalsBackups/
 
 # Database
-database.sqlite
+
+# Runtime cache (rewritten daily from DDragon)
+tft-tactician.json
+
+# Database and its pre-migration backups
+database.sqlite*
+database.backup-*.sqlite

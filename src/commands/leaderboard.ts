@@ -1,5 +1,8 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags, InteractionContextType } from 'discord.js';
-import { getServer, listAllPlayerForQueueInfoForSpecificServer, listAllPlayerForSpecificServer, PlayerForQueueInfo, PlayerInfo } from '../database/databaseHelper';
+import { listAccountsOfServer } from '../database/accounts';
+import { listQueueRanksOfServer } from '../database/ranks';
+import { getServer } from '../database/servers';
+import type { Account, QueueRank } from '../database/types';
 import { getCommandLang, replyCommandError } from './commandError';
 import { GameQueueType } from '../tracking/GameQueueType';
 import { sortPlayersByRank } from '../tracking/rank';
@@ -15,27 +18,25 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	try {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-		const serverInfo = await getServer(serverId);
+		const serverInfo = getServer(serverId);
 
 		// SoloQ goes last so it ends up closest to the input box.
 		const queueTypes: GameQueueType[] = [
-			...(serverInfo.flextoggle ? [GameQueueType.RANKED_FLEX_SR] : []),
+			...(serverInfo.flexToggle ? [GameQueueType.RANKED_FLEX_SR] : []),
 			GameQueueType.RANKED_CLASH,
 			GameQueueType.RANKED_5v5,
-			...(serverInfo.tfttoggle ? [GameQueueType.RANKED_TFT, GameQueueType.RANKED_TFT_DOUBLE_UP] : []),
+			...(serverInfo.tftToggle ? [GameQueueType.RANKED_TFT, GameQueueType.RANKED_TFT_DOUBLE_UP] : []),
 			GameQueueType.RANKED_SOLO_5x5,
 		];
 
-		const [players, rankings] = await Promise.all([
-			listAllPlayerForSpecificServer(serverId),
-			Promise.all(queueTypes.map(async queueType => ({
-				queueType,
-				ranked: sortPlayersByRank(await listAllPlayerForQueueInfoForSpecificServer(serverId, queueType)),
-			}))),
-		]);
+		const players = listAccountsOfServer(serverId);
+		const rankings = queueTypes.map(queueType => ({
+			queueType,
+			ranked: sortPlayersByRank(listQueueRanksOfServer(serverId, queueType)),
+		}));
 
 		// Queues nobody is ranked in are skipped instead of each printing "no players".
 		const embeds = rankings.flatMap(({ queueType, ranked }) => buildLeaderboardEmbeds(t, players, ranked, queueType));
@@ -58,17 +59,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 	}
 }
 
-const buildLeaderboardEmbeds = (t: GameTranslations, players: PlayerInfo[], ranked: PlayerForQueueInfo[], queueType: GameQueueType): EmbedBuilder[] => {
-	// Join queue rows onto Player rows via a Map; skip (with a warning) any
-	// queue row whose Player no longer exists.
+const buildLeaderboardEmbeds = (t: GameTranslations, players: Account[], ranked: QueueRank[], queueType: GameQueueType): EmbedBuilder[] => {
 	const playersById = new Map(players.map(player => [player.id, player]));
 	const playerLines: string[] = [];
 	for (const entry of ranked) {
-		const player = playersById.get(entry.playerId);
-		if (!player) {
-			logger.warn(`No Player row for playerId ${entry.playerId}, skipping its leaderboard entry.`);
-			continue;
-		}
+		const player = playersById.get(entry.accountId);
+		if (!player) continue;
 		playerLines.push(t.leaderboard.playerLine(
 			playerLines.length + 1,
 			player.gameName,

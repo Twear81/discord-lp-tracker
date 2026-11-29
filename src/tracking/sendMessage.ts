@@ -1,7 +1,9 @@
-import { ColorResolvable, EmbedBuilder, TextChannel } from 'discord.js';
+import { type ColorResolvable, EmbedBuilder, type SendableChannels } from 'discord.js';
 import { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
 import { GameQueueType } from './GameQueueType';
-import { PlayerForQueueInfo, PlayerInfo, PlayerRecapInfo } from '../database/databaseHelper';
+import type { Account, QueueRank } from '../database/types';
+import type { GameResult } from './gameProcessors';
+import { getTeamRankLabelFromPosition } from '../riot/matchStats';
 import { calculateLPDifference, getDisplayRank, getDurationString } from './util';
 import logger from '../logger/logger';
 import { GameTranslations, getTranslations } from '../translation/translation';
@@ -30,7 +32,7 @@ const embedHeaderLength = (embed: EmbedBuilder): number =>
 // Sends one player per field under copies of the header built by
 // `makeHeader`, one message per page so each stays within Discord's
 // 25-field / 6000-character limits however many players there are.
-const sendPagedFieldEmbeds = async (channel: TextChannel, makeHeader: () => EmbedBuilder, fields: EmbedField[]): Promise<void> => {
+const sendPagedFieldEmbeds = async (channel: SendableChannels, makeHeader: () => EmbedBuilder, fields: EmbedField[]): Promise<void> => {
 	const pages = paginateFields(fields, embedHeaderLength(makeHeader()));
 	for (const page of pages) {
 		await channel.send({ embeds: [makeHeader().addFields(page).setTimestamp()] });
@@ -41,8 +43,11 @@ const sendPagedFieldEmbeds = async (channel: TextChannel, makeHeader: () => Embe
  * Template unique pour les messages de fin de partie League of Legends.
  * Utilisé pour toutes les queues LoL classées : SoloQ, Flex, Clash, Ranked 5v5.
  */
-export const sendLeagueGameResultMessage = async (channel: TextChannel, gameName: string, tagline: string, gameInfo: PlayerLeagueGameInfo, rank: string, tier: string, lpChange: number, updatedLP: number, region: string, gameIdWithRegion: string, customMessage: string | undefined, lang: string): Promise<void> => {
+export const sendLeagueGameResultMessage = async (channel: SendableChannels, account: Account, gameInfo: PlayerLeagueGameInfo, result: GameResult, gameIdWithRegion: string, lang: string): Promise<void> => {
 	const t = getTranslations(lang);
+	const { gameName, tagLine: tagline, region } = account;
+	const { rank, tier, lpChange, updatedLP } = result;
+	const { customMessage } = gameInfo;
 
 	const leagueQueueLabels: Record<GameQueueType, string> = {
 		[GameQueueType.RANKED_SOLO_5x5]: t.queueTypeSolo,
@@ -85,7 +90,7 @@ export const sendLeagueGameResultMessage = async (channel: TextChannel, gameName
 			{ name: t.pings, value: `${gameInfo.pings}`, inline: true },
 			{ name: t.damage, value: `${(gameInfo.damage / 1000).toFixed(1)}K (${Math.round(dmgPerMin)}/min)`, inline: true },
 			{ name: t.visionPerMin, value: visionPerMin.toFixed(2), inline: true },
-			{ name: t.teamRank, value: gameInfo.teamRank, inline: true },
+			...(gameInfo.teamRankPosition != null ? [{ name: t.teamRank, value: getTeamRankLabelFromPosition(gameInfo.teamRankPosition, lang), inline: true }] : []),
 			{ name: t.queue, value: leagueQueueLabels[gameInfo.queueType] ?? t.queueTypeSolo, inline: true },
 		)
 		.setTimestamp();
@@ -97,8 +102,11 @@ export const sendLeagueGameResultMessage = async (channel: TextChannel, gameName
 	await channel.send({ embeds: [embed] });
 }
 
-export const sendTFTGameResultMessage = async (channel: TextChannel, gameName: string, tagline: string, tftGameInfo: PlayerTFTGameInfo, rank: string, tier: string, lpChange: number, updatedLP: number, region: string, gameIdWithRegion: string, customMessage: string | undefined, lang: string): Promise<void> => {
+export const sendTFTGameResultMessage = async (channel: SendableChannels, account: Account, tftGameInfo: PlayerTFTGameInfo, result: GameResult, gameIdWithRegion: string, lang: string): Promise<void> => {
 	const t = getTranslations(lang);
+	const { gameName, tagLine: tagline, region } = account;
+	const { rank, tier, lpChange, updatedLP } = result;
+	const { customMessage } = tftGameInfo;
 
 	const formattedDuration = getDurationString(tftGameInfo.gameDurationSeconds);
 	const displayRank = getDisplayRank(tier, rank);
@@ -149,7 +157,7 @@ export const sendTFTGameResultMessage = async (channel: TextChannel, gameName: s
 	await channel.send({ embeds: [embed] });
 }
 
-export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: PlayerRecapInfo[], queueType: GameQueueType, lang: string): Promise<void> => {
+export const sendRecapMessage = async (channel: SendableChannels, playerRecapInfos: PlayerRecapInfo[], queueType: GameQueueType, lang: string): Promise<void> => {
 	if (playerRecapInfos.length === 0) {
 		logger.info("No player did a game during this last 24 hours.");
 		return;
@@ -165,8 +173,8 @@ export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: P
 		.setColor(recapColor);
 
 	const fields: EmbedField[] = playerRecapInfos.map(currentPlayerRecap => {
-		const { currentTier, currentRank, lastDayTier, lastDayRank, lastDayWin, lastDayLose, lastDayLP, currentLP } = currentPlayerRecap.playerQueue;
-		const { gameName, tagLine } = currentPlayerRecap.player;
+		const { currentTier, currentRank, dayStartTier, dayStartRank, dayWins, dayLosses, dayStartLP, currentLP } = currentPlayerRecap.queue;
+		const { gameName, tagLine } = currentPlayerRecap.account;
 
 		const lpChange = currentPlayerRecap.lpChange;
 
@@ -175,9 +183,9 @@ export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: P
 
 		const displayCurrentRank = getDisplayRank(currentTier!, currentRank!);
 
-		const winsLossesLine = `🏆 ${t.wins}: **${lastDayWin}** | ❌ ${t.losses}: **${lastDayLose}**`;
-		const startOfDay = lastDayTier !== null && lastDayRank !== null && lastDayLP !== null
-			? `${lastDayTier}${getDisplayRank(lastDayTier, lastDayRank)} ${lastDayLP} ${t.league}`
+		const winsLossesLine = `🏆 ${t.wins}: **${dayWins}** | ❌ ${t.losses}: **${dayLosses}**`;
+		const startOfDay = dayStartTier !== null && dayStartRank !== null && dayStartLP !== null
+			? `${dayStartTier}${getDisplayRank(dayStartTier, dayStartRank)} ${dayStartLP} ${t.league}`
 			: t.unranked;
 		const rankProgressionLine = `**${startOfDay}** ➡️ **${currentTier}${displayCurrentRank} ${currentLP} ${t.league}**`;
 
@@ -191,40 +199,32 @@ export const sendRecapMessage = async (channel: TextChannel, playerRecapInfos: P
 	await sendPagedFieldEmbeds(channel, makeHeader, fields);
 }
 
-export const generatePlayerRecapInfo = (players: PlayerInfo[], playersQueue: PlayerForQueueInfo[]): PlayerRecapInfo[] => {
-	// Keep the players who played today and have a current rank. The
-	// start-of-day rank may be missing (placements finished today): the
-	// recap then shows "Unranked -> rank" with no LP change.
-	const completePlayers = playersQueue.filter(playerQueue =>
-		playerQueue.lastDayWin !== null &&
-		playerQueue.lastDayLose !== null &&
-		playerQueue.currentRank !== null &&
-		playerQueue.currentTier !== null &&
-		playerQueue.currentLP !== null
-	);
+export interface PlayerRecapInfo {
+	account: Account;
+	queue: QueueRank;
+	lpChange: number;
+}
 
-	// Map playerInfo to PlayerRecapInfo, skipping queue rows whose Player no
-	// longer exists (the non-null assertion used to crash the recap send).
-	const playerRecaps = completePlayers.flatMap<PlayerRecapInfo>(playerQueueToMap => {
-		const player = players.find((value: PlayerInfo) => value.id === playerQueueToMap.playerId);
-		if (!player) {
-			logger.warn(`No Player row for playerId ${playerQueueToMap.playerId}, skipping its recap entry.`);
+// Accounts that played the queue since the last reset and have a current
+// rank, best LP change first. The start-of-day rank may be missing
+// (placements finished today): the recap then shows "Unranked -> rank" with
+// no LP change.
+export const generatePlayerRecapInfo = (accounts: Account[], queueRanks: QueueRank[]): PlayerRecapInfo[] => {
+	const accountsById = new Map(accounts.map(account => [account.id, account]));
+	return queueRanks.flatMap<PlayerRecapInfo>(queue => {
+		const account = accountsById.get(queue.accountId);
+		const { currentTier, currentRank, currentLP, dayStartTier, dayStartRank, dayStartLP } = queue;
+		if (!account || queue.dayWins + queue.dayLosses === 0 || currentTier === null || currentRank === null || currentLP === null) {
 			return [];
 		}
-		const { lastDayRank, lastDayTier, lastDayLP } = playerQueueToMap;
-		const hasStartOfDayRank = lastDayRank !== null && lastDayTier !== null && lastDayLP !== null;
+		const hasStartOfDayRank = dayStartRank !== null && dayStartTier !== null && dayStartLP !== null;
 		return [{
-			player,
-			playerQueue: playerQueueToMap,
-			lpChange: hasStartOfDayRank
-				? calculateLPDifference(lastDayRank, playerQueueToMap.currentRank!, lastDayTier, playerQueueToMap.currentTier!, lastDayLP, playerQueueToMap.currentLP!)
-				: 0,
+			account,
+			queue,
+			lpChange: hasStartOfDayRank ? calculateLPDifference(dayStartRank, currentRank, dayStartTier, currentTier, dayStartLP, currentLP) : 0,
 		}];
-	});
-
-	const sortedPlayerRecaps = playerRecaps.sort((a, b) => b.lpChange - a.lpChange);
-	return sortedPlayerRecaps;
-}
+	}).sort((a, b) => b.lpChange - a.lpChange);
+};
 
 const getOrdinalSuffix = (placement: number, lang: string): string => {
 	if (lang === "fr") {
@@ -262,7 +262,7 @@ const makePeriodRecapHeader = (t: GameTranslations, period: RecapPeriod, queueTy
 
 const formatSignedLP = (t: GameTranslations, lp: number): string => `${lp > 0 ? '+' : ''}${lp} ${t.league}`;
 
-const periodRecapFieldName = (t: GameTranslations, player: PlayerInfo, totalLPGain: number): string => {
+const periodRecapFieldName = (t: GameTranslations, player: Account, totalLPGain: number): string => {
 	const lpEmoji = totalLPGain > 0 ? '📈' : totalLPGain < 0 ? '📉' : '➡️';
 	return `${player.gameName}#${player.tagLine} - ${lpEmoji} ${formatSignedLP(t, totalLPGain)}`;
 };
@@ -294,7 +294,7 @@ const yearlyHighlightLines = (t: GameTranslations, stats: CommonRecapStats, favo
 	return lines;
 };
 
-export const sendLeagueRecapMessage = async (channel: TextChannel, entries: PlayerRecapStats<LeagueRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
+export const sendLeagueRecapMessage = async (channel: SendableChannels, entries: PlayerRecapStats<LeagueRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
 	const t = getTranslations(lang);
 
 	const fields: EmbedField[] = entries.map(({ player, stats }) => {
@@ -314,7 +314,7 @@ export const sendLeagueRecapMessage = async (channel: TextChannel, entries: Play
 	await sendPagedFieldEmbeds(channel, makePeriodRecapHeader(t, period, queueType), fields);
 };
 
-export const sendTFTRecapMessage = async (channel: TextChannel, entries: PlayerRecapStats<TFTRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
+export const sendTFTRecapMessage = async (channel: SendableChannels, entries: PlayerRecapStats<TFTRecapStats>[], period: RecapPeriod, queueType: GameQueueType, lang: string): Promise<void> => {
 	const t = getTranslations(lang);
 
 	const fields: EmbedField[] = entries.map(({ player, stats }) => {

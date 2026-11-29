@@ -1,5 +1,5 @@
 import { CommandInteraction, MessageFlags } from 'discord.js';
-import { getLangServer } from '../database/databaseHelper';
+import { findServer } from '../database/servers';
 import { AppError, ErrorType, ErrorTypes } from '../error/error';
 import { GameTranslations } from '../translation/translation';
 import logger from '../logger/logger';
@@ -8,8 +8,15 @@ const DEFAULT_LANG = 'en';
 
 // Language to answer a command in: the server's, or English when the server
 // isn't set up yet (or the lookup fails). Never throws.
-export const getCommandLang = (serverId: string | null): Promise<string> =>
-	serverId ? getLangServer(serverId).catch(() => DEFAULT_LANG) : Promise.resolve(DEFAULT_LANG);
+export const getCommandLang = (serverId: string | null): string => {
+	if (!serverId) return DEFAULT_LANG;
+	try {
+		return findServer(serverId)?.lang ?? DEFAULT_LANG;
+	} catch (error) {
+		logger.error('❌ Failed to read the server language:', error);
+		return DEFAULT_LANG;
+	}
+};
 
 /**
  * Single error path for the slash commands.

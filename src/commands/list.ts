@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ChatInputCommandInteraction, InteractionContextType } from 'discord.js';
-import { getServer, listAllPlayerForSpecificServer, PlayerInfo } from '../database/databaseHelper';
+import { listAccountsOfServer } from '../database/accounts';
+import { getServer } from '../database/servers';
 import { getCommandLang, replyCommandError } from './commandError';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
@@ -12,11 +13,11 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
-	const translations = getTranslations(await getCommandLang(serverId));
+	const translations = getTranslations(getCommandLang(serverId));
 	try {
 		// Surfaces SERVER_NOT_INITIALIZE.
-		await getServer(serverId);
-		const accountNameTagPlayerList: PlayerInfo[] = await listAllPlayerForSpecificServer(serverId);
+		getServer(serverId);
+		const accountNameTagPlayerList = listAccountsOfServer(serverId);
 
 		const t = translations.list;
 

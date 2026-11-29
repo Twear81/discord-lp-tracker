@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, MessageFlags, ChatInputCommandInteraction, InteractionContextType, PermissionFlagsBits } from 'discord.js';
-import { updateFlexToggleServer } from '../database/databaseHelper';
+import { updateServerSettings } from '../database/servers';
 import { getCommandLang, replyCommandError } from './commandError';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
@@ -17,11 +17,11 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	try {
 		const flexToggle = interaction.options.getBoolean('flextoggle')!;
 
-		await updateFlexToggleServer(serverId, flexToggle);
+		updateServerSettings(serverId, { flexToggle });
 
 		await interaction.reply({
 			content: t.commands.flexToggle(flexToggle),

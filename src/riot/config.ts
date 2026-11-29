@@ -1,8 +1,5 @@
 import { LolApi, TftApi, RiotApi } from "twisted";
-import dotenv from "dotenv";
 import Bottleneck from "bottleneck";
-
-dotenv.config({ quiet: true });
 
 // Twisted replaces @fightmegg/riot-api. Architecture:
 //   - lolApi       = LoL endpoints (Summoner, League, MatchV5)  on RIOT_API key
@@ -123,9 +120,8 @@ export const TTL = {
 	ACCOUNT_BY_RIOT_ID_MS: 60_000,
 	ACCOUNT_BY_PUUID_MS: 60_000,
 	MATCH_BY_ID_MS: 30_000,
-	// Long enough for every server of a tracking cycle to share one matchlist
-	// call per player, well below the 5-minute cycle so a new game is never
-	// hidden for more than one cycle.
+	// Well below the 5-minute cycle so a new game is never hidden for more
+	// than one cycle.
 	MATCH_IDS_MS: 60_000,
 	LEAGUE_ENTRIES_MS: 30_000,
 } as const;

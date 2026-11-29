@@ -11,7 +11,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	// /help is most useful *before* /init: getCommandLang falls back to
 	// English instead of failing when the server is not set up yet.
-	const translations = getTranslations(await getCommandLang(interaction.guildId));
+	const translations = getTranslations(getCommandLang(interaction.guildId));
 	try {
 		const t = translations.help;
 

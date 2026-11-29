@@ -7,7 +7,7 @@ import { lolApi, riotApiLol, riotCached, TTL } from "./config";
 import { regionToPlatform } from "./region";
 import { PlayerLeagueGameInfo } from "./types";
 import { computePlayerScore } from "./score";
-import { getTotalPings, getTeamLevelFromMatch } from "./matchStats";
+import { getTotalPings, getTeamRankPosition } from "./matchStats";
 import { generateLeagueCustomMessage } from "./customMessages";
 import type { AccountDto, MatchV5MatchDto, SummonerLeagueDto, V5ParticipantDto } from "./twistedTypes";
 
@@ -58,7 +58,7 @@ export async function getGameDetail(gameID: string, region: string): Promise<Mat
 	}
 }
 
-export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID: string, region: string, lang: string): Promise<PlayerLeagueGameInfo> {
+export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID: string, region: string): Promise<PlayerLeagueGameInfo> {
 	try {
 		const gameDetail: MatchV5MatchDto = await getGameDetail(gameID, region);
 		const { info: { gameDuration, participants, gameEndTimestamp, queueId } } = gameDetail;
@@ -94,7 +94,7 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			visionScore: participant.visionScore,
 			pings: getTotalPings(participant),
 			scoreRating: computePlayerScore(participant, participants, gameDuration),
-			teamRank: getTeamLevelFromMatch(participants, gameDuration, puuid, lang),
+			teamRankPosition: getTeamRankPosition(participants, gameDuration, puuid),
 			participantNumber: participants.findIndex((p: V5ParticipantDto) => p.puuid === puuid) + 1,
 			gameEndTimestamp,
 			assists: participant.assists,
@@ -104,7 +104,7 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			championName: participant.championName,
 			win: participant.win,
 			queueType,
-			customMessage: generateLeagueCustomMessage(participant, participants, gameEndTimestamp, gameDuration, lang)
+			customMessage: generateLeagueCustomMessage(participant, participants, gameEndTimestamp, gameDuration)
 		};
 
 		return result;
@@ -119,8 +119,8 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 
 // MatchV5: list(puuid, region, query) -> ApiResponseDTO<string[]>
 // Newest first, MATCH_HISTORY_DEPTH ids (one request whatever the count).
-// Cached 60s (TTL.MATCH_IDS_MS) so every server of a tracking cycle shares
-// one call per player.
+// Cached 60s (TTL.MATCH_IDS_MS): /addplayer and the tracking cycle that
+// follows share the call.
 export async function getRecentLeagueMatchIds(puuid: string, region: string): Promise<string[]> {
 	try {
 		const cluster = Constants.regionToRegionGroup(regionToPlatform(region));

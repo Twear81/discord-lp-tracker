@@ -1,3 +1,6 @@
+// Riot timestamps are in ms, but accept seconds too.
+const toMilliseconds = (timestamp: number): number => (timestamp < 1e12 ? timestamp * 1000 : timestamp);
+
 export const MIN_GAME_DURATION_SECONDS = 13 * 60;
 
 // The daily recap is sent at RECAP_CUTOFF_HOUR:RECAP_CUTOFF_MINUTE. The same
@@ -36,12 +39,19 @@ export const isRankUpdatePending = (
 	if (!fetched || stored.currentTier == null) {
 		return false;
 	}
-	const gameEndMs = gameEndTimestamp < 1e12 ? gameEndTimestamp * 1000 : gameEndTimestamp;
-	if (now - gameEndMs > RANK_UPDATE_GRACE_MS) {
+	if (now - toMilliseconds(gameEndTimestamp) > RANK_UPDATE_GRACE_MS) {
 		return false;
 	}
 	return fetched.tier === stored.currentTier && fetched.rank === stored.currentRank && fetched.leaguePoints === stored.currentLP;
 };
+
+// A game is announced within ~RANK_UPDATE_GRACE_MS of its end in normal
+// operation. One found much later (TFT re-enabled on a server after weeks,
+// account long untracked) is saved for the recaps but not announced as news.
+export const NOTIFICATION_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+export const isTooOldToAnnounce = (gameEndTimestamp: number, now: number): boolean =>
+	now - toMilliseconds(gameEndTimestamp) > NOTIFICATION_MAX_AGE_MS;
 
 // How many recent match ids each tracking cycle asks Riot for. A match list
 // costs one request whatever its length, and only the ids that are actually

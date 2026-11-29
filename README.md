@@ -15,10 +15,10 @@ The bot uses Riot APIs:
 
 ### 🛠️ Technologies
 The bot is built using:
-- **Node.js 22**
+- **Node.js 24+**
 - **TypeScript** (strict mode)
 - **discord.js**
-- **SQLite3** via **Sequelize**
+- **SQLite** via Node's built-in `node:sqlite` (no native dependency)
 - **[twisted](https://github.com/twirkabir/twisted)** — Riot API client
 - **node-cron** — scheduled jobs
 - **bottleneck** — per-key rate-limiting on Riot API calls
@@ -45,7 +45,7 @@ Welcome! Here are the commands to use the bot properly:
 - `/addplayer accountname:<name> tag:<tag> region:<region>` : Adds a player to the tracking list.
 
 ### 🔹 Player Management
-- `/deleteplayer accountname:<name> tag:<tag> region:<region>` : Removes a player from the list.
+- `/deleteplayer player:<name#tag>` : Removes a player from the list (with autocompletion).
 - `/list` : Displays the list of tracked players.
 - `/leaderboard` : Shows the general ranking of players.
 
@@ -96,10 +96,13 @@ RIOT_API_TFT=your_riot_api_tft_key
 # RIOT_RATE_WINDOW_MS=120000
 # RIOT_MIN_TIME_MS=50
 ```
-Then, run the bot:
+Then build and run the bot (Node.js 24 or later is required):
 ```bash
+npm run build
 npm start
 ```
+
+On startup the database (`database.sqlite`) is created or migrated automatically; before any migration the previous file is copied to `database.backup-v<N>-<date>.sqlite`. A Riot account followed by several Discord servers is tracked once and announced on each of them.
 
 ## 🤝 Contributing
 Pull requests are welcome! Feel free to fork the repository and submit your improvements.

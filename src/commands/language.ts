@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, MessageFlags, InteractionContextType, PermissionFlagsBits } from 'discord.js';
-import { updateLangServer } from '../database/databaseHelper';
+import { updateServerSettings } from '../database/servers';
 import { getCommandLang, replyCommandError } from './commandError';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
@@ -22,9 +22,9 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
 	const lang = interaction.options.getString('lang', true);
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	try {
-		await updateLangServer(serverId, lang);
+		updateServerSettings(serverId, { lang });
 
 		await interaction.reply({
 			content: getTranslations(lang).commands.languageChanged,

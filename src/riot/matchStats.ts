@@ -77,28 +77,12 @@ export function getTeamRankLabelFromPosition(position: number, lang: string): st
 	}
 }
 
-// Saved games store the label in the server language of the time they were
-// played, which may differ from the current one (/language): look the label
-// up in every language instead of only the current one. The fr and en maps
-// never disagree on a shared label ("🥇 MVP", "🫥 Invisible").
-const TEAM_RANK_POSITIONS: Record<string, number> = {
-	"🥇 MVP": 0,
-	"🥈 Solide": 1,
-	"🥈 Solid": 1,
-	"🫥 Invisible": 2,
-	"🐢 Traîné": 3,
-	"🐢 Dragged": 3,
-	"🤡 Ancre": 4,
-	"🤡 Anchor": 4,
-};
-
-export function getTeamRankPositionFromLabel(label: string): number {
-	return TEAM_RANK_POSITIONS[label] ?? -1;
-}
-
-export function getTeamLevelFromMatch(participants: V5ParticipantDto[], gameDurationSeconds: number, puuid: string, lang: string): string {
+// Position of `puuid` in its team by score: 0 = best, 4 = worst; null when
+// the player isn't in the match. Language-neutral: the label is picked at
+// display time (getTeamRankLabelFromPosition).
+export function getTeamRankPosition(participants: V5ParticipantDto[], gameDurationSeconds: number, puuid: string): number | null {
 	const participant = participants.find((p: V5ParticipantDto) => p.puuid === puuid);
-	if (!participant) return "Unknown";
+	if (!participant) return null;
 
 	const scores = participants.map((p: V5ParticipantDto, _index: number, array: V5ParticipantDto[]) => computePlayerScore(p, array, gameDurationSeconds));
 
@@ -116,9 +100,7 @@ export function getTeamLevelFromMatch(participants: V5ParticipantDto[], gameDura
 
 	const currentPlayerEntry = teammatesWithScores.find(t => t.participant.puuid === participant.puuid);
 	const currentPlayerScore = currentPlayerEntry?.score ?? 0;
-	const currentPlayerPositionInTheTeam = teammatesWithScores.filter(t => t.score > currentPlayerScore).length;
-
-	return getTeamRankLabelFromPosition(currentPlayerPositionInTheTeam, lang);
+	return teammatesWithScores.filter(t => t.score > currentPlayerScore).length;
 }
 
 export function getStageFromRound(lastRound: number): string {

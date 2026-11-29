@@ -1,5 +1,5 @@
 import { GameQueueType } from "../tracking/GameQueueType";
-import { getTeamLevelFromMatch, getTeamRankPositionFromLabel } from "./matchStats";
+import { getTeamRankPosition } from "./matchStats";
 import type { TFTParticipantDto, V5ParticipantDto } from "./twistedTypes";
 
 export const LATE_NIGHT_START_HOUR = 1;
@@ -297,10 +297,8 @@ export function generateLeagueCustomMessage(
 	allParticipants: V5ParticipantDto[],
 	gameEndTimestamp: number,
 	gameDurationSeconds: number,
-	lang: string,
 ): string | undefined {
-	const teamRankLabel = getTeamLevelFromMatch(allParticipants, gameDurationSeconds, participant.puuid, lang);
-	const teamRankPosition = getTeamRankPositionFromLabel(teamRankLabel);
+	const teamRankPosition = getTeamRankPosition(allParticipants, gameDurationSeconds, participant.puuid) ?? -1;
 
 	const info: LoLMessageInfo = {
 		championName: participant.championName,
@@ -325,8 +323,7 @@ export function generateLeagueCustomMessage(
 	return generateMessages(LEAGUE_MESSAGE_RULES, info);
 }
 
-export function generateTFTCustomMessage(participant: TFTParticipantDto, gameEndTimestamp: number, lang: string): string | undefined {
-	void lang;
+export function generateTFTCustomMessage(participant: TFTParticipantDto, gameEndTimestamp: number): string | undefined {
 	const info: TFTMessageInfo = {
 		puuid: participant.puuid,
 		placement: participant.placement,

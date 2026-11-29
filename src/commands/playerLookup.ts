@@ -1,6 +1,6 @@
 // Pure helpers behind /deleteplayer's `player` option: autocomplete
 // suggestions and resolution of the submitted value. Kept free of Discord and
-// Sequelize imports so they can be unit-tested.
+// database imports so they can be unit-tested.
 
 export interface PlayerIdentity {
 	id: number;

@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, AutocompleteInteraction, InteractionContextType, PermissionFlagsBits, MessageFlags } from 'discord.js';
-import { deletePlayer, getServer, listAllPlayerForSpecificServer } from '../database/databaseHelper';
+import { listAccountsOfServer, unsubscribe } from '../database/accounts';
+import { getServer } from '../database/servers';
 import { AppError, ErrorTypes } from '../error/error';
 import { getCommandLang, replyCommandError } from './commandError';
 import { formatPlayerLabel, resolvePlayer, suggestPlayers } from './playerLookup';
@@ -20,7 +21,7 @@ export const data = new SlashCommandBuilder()
 
 export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
 	try {
-		const players = await listAllPlayerForSpecificServer(interaction.guildId as string);
+		const players = listAccountsOfServer(interaction.guildId as string);
 		const suggestions = suggestPlayers(players, interaction.options.getFocused());
 		await interaction.respond(suggestions.map(player => ({ name: formatPlayerLabel(player), value: String(player.id) })));
 	} catch (error) {
@@ -32,20 +33,20 @@ export async function autocomplete(interaction: AutocompleteInteraction): Promis
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
 	const input = interaction.options.getString('player', true);
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	logger.info(`Deleting a player for serverId: ${serverId}`);
 
 	try {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		// Surfaces SERVER_NOT_INITIALIZE before looking the player up.
-		await getServer(serverId);
-		const player = resolvePlayer(await listAllPlayerForSpecificServer(serverId), input);
+		getServer(serverId);
+		const player = resolvePlayer(listAccountsOfServer(serverId), input);
 		if (!player) {
 			throw new AppError(ErrorTypes.PLAYER_NOT_FOUND, `No tracked player matches "${input}"`);
 		}
 
-		await deletePlayer(serverId, player.id);
+		unsubscribe(serverId, player.id);
 
 		const label = formatPlayerLabel(player);
 		await interaction.editReply({

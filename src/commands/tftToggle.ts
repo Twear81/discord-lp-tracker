@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, PermissionFlagsBits, MessageFlags } from 'discord.js';
 import { getCommandLang, replyCommandError } from './commandError';
-import { updateTFTToggleServer } from '../database/databaseHelper';
+import { updateServerSettings } from '../database/servers';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
 
@@ -18,11 +18,11 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
 	const serverId = interaction.guildId as string;
 	const tftToggle = interaction.options.getBoolean('tfttoggle')!;
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	try {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-		await updateTFTToggleServer(serverId, tftToggle);
+		updateServerSettings(serverId, { tftToggle });
 
 		await interaction.editReply({
 			content: t.commands.tftToggle(tftToggle),

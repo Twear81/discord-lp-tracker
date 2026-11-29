@@ -30,7 +30,7 @@ const game = (overrides: Partial<RecapGame> = {}): RecapGame => ({
 const leagueGame = (overrides: Partial<RecapLeagueGame> = {}): RecapLeagueGame => ({
 	...game(),
 	kills: 5, deaths: 2, assists: 8, totalCS: 180, damage: 20000, visionScore: 30, pings: 10, scoreRating: 7,
-	teamRank: '🥇 MVP', championName: 'Ahri',
+	teamRankPosition: 0, championName: 'Ahri',
 	...overrides,
 });
 
@@ -121,9 +121,9 @@ describe('splitTraits', () => {
 describe('calculateLeagueStats', () => {
 	it('aggregates the games of the period', () => {
 		const stats = calculateLeagueStats([
-			leagueGame({ win: true, lpGain: 25, teamRank: '🥇 MVP' }),
+			leagueGame({ win: true, lpGain: 25, teamRankPosition: 0 }),
 			// Saved while the server was in French.
-			leagueGame({ win: false, lpGain: -15, teamRank: '🥈 Solide', championName: 'Zed' }),
+			leagueGame({ win: false, lpGain: -15, teamRankPosition: 1, championName: 'Zed' }),
 		], 'en');
 
 		expect(stats.totalGames).toBe(2);

@@ -2,9 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
 	getMainTrait,
 	getStageFromRound,
-	getTeamLevelFromMatch,
 	getTeamRankLabelFromPosition,
-	getTeamRankPositionFromLabel,
+	getTeamRankPosition,
 	getTotalPings,
 } from './matchStats';
 import type { ParticipantWithPings } from './types';
@@ -87,29 +86,9 @@ describe('team rank labels', () => {
 		expect(getTeamRankLabelFromPosition(4, 'en')).toBe('🤡 Anchor');
 		expect(getTeamRankLabelFromPosition(0, 'en')).toBe('🥇 MVP');
 	});
-
-	it('round-trips labels back to positions', () => {
-		for (const lang of ['fr', 'en'] as const) {
-			for (let position = 0; position <= 4; position++) {
-				const label = getTeamRankLabelFromPosition(position, lang);
-				expect(getTeamRankPositionFromLabel(label)).toBe(position);
-			}
-		}
-	});
-
-	it('returns -1 for "Unknown" or unrecognized labels', () => {
-		expect(getTeamRankPositionFromLabel('Unknown')).toBe(-1);
-		expect(getTeamRankPositionFromLabel('Nope')).toBe(-1);
-	});
-
-	it('reads labels saved in another language than the current one', () => {
-		// A game saved while the server was in French, read after /language en.
-		expect(getTeamRankPositionFromLabel('🥈 Solide')).toBe(1);
-		expect(getTeamRankPositionFromLabel('🐢 Dragged')).toBe(3);
-	});
 });
 
-describe('getTeamLevelFromMatch', () => {
+describe('getTeamRankPosition', () => {
 	const baseParticipant = (puuid: string, teamId: number): V5ParticipantDto => ({
 		puuid,
 		teamId,
@@ -136,8 +115,8 @@ describe('getTeamLevelFromMatch', () => {
 		const participants = [strong, weak, ...opponents] as V5ParticipantDto[];
 		const gameDurationSeconds = 30 * 60;
 
-		expect(getTeamLevelFromMatch(participants, gameDurationSeconds, 'strong', 'en')).toBe('🥇 MVP');
-		expect(getTeamLevelFromMatch(participants, gameDurationSeconds, 'weak', 'en')).toBe('🥈 Solid');
+		expect(getTeamRankPosition(participants, gameDurationSeconds, 'strong')).toBe(0);
+		expect(getTeamRankPosition(participants, gameDurationSeconds, 'weak')).toBe(1);
 	});
 
 	it('ignores opponents from the other team', () => {
@@ -145,11 +124,11 @@ describe('getTeamLevelFromMatch', () => {
 
 		// 'enemy1' plays well, but their team only contains the two enemies —
 		// they are ranked among themselves, not against 'strong'.
-		expect(getTeamLevelFromMatch(participants, 30 * 60, 'enemy1', 'en')).toBe('🥇 MVP');
+		expect(getTeamRankPosition(participants, 30 * 60, 'enemy1')).toBe(0);
 	});
 
-	it('returns Unknown for a participant not in the match', () => {
+	it('returns null for a participant not in the match', () => {
 		const participants = [strong, weak, ...opponents] as V5ParticipantDto[];
-		expect(getTeamLevelFromMatch(participants, 30 * 60, 'ghost', 'en')).toBe('Unknown');
+		expect(getTeamRankPosition(participants, 30 * 60, 'ghost')).toBeNull();
 	});
 });

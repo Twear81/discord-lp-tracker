@@ -1,6 +1,6 @@
 // Pure statistics behind the monthly and yearly recaps. Kept free of Discord
-// and Sequelize imports so they can be unit-tested.
-import { getTeamRankLabelFromPosition, getTeamRankPositionFromLabel } from '../riot/matchStats';
+// and database imports so they can be unit-tested.
+import { getTeamRankLabelFromPosition } from '../riot/matchStats';
 import { getAbsoluteLP, isKnownTier } from './util';
 
 // The fields both game tables share.
@@ -23,7 +23,7 @@ export interface RecapLeagueGame extends RecapGame {
 	visionScore: number;
 	pings: number;
 	scoreRating: number;
-	teamRank: string;
+	teamRankPosition: number | null;
 	championName: string;
 }
 
@@ -161,8 +161,8 @@ export const calculateLeagueStats = (games: RecapLeagueGame[], lang: string): Le
 	const minutesPlayed = totalTimePlayed / 60;
 
 	const teamRankPositions = games
-		.map(game => getTeamRankPositionFromLabel(game.teamRank))
-		.filter(position => position >= 0);
+		.map(game => game.teamRankPosition)
+		.filter((position): position is number => position != null && position >= 0);
 	let averageTeamRank: number | undefined;
 	let averageTeamRankLabel: string | undefined;
 	if (teamRankPositions.length > 0) {

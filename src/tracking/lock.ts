@@ -9,3 +9,9 @@ export function runExclusive<T>(job: () => Promise<T>): Promise<T> {
 	tail = run.catch(() => undefined);
 	return run;
 }
+
+// Resolves once the running job (and the ones already queued) are done —
+// used to stop cleanly without cutting a tracking cycle in half.
+export function whenIdle(): Promise<void> {
+	return tail.then(() => undefined);
+}

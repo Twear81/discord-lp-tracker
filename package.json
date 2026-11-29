@@ -1,12 +1,12 @@
 {
   "name": "lp-tracker",
   "version": "1.0.0",
-  "description": "LP tracker for league of legend",
+  "description": "Discord bot tracking League of Legends and TFT ranked games",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "build": "tsc --noEmit && tsup src/index.ts --minify",
+    "build": "tsc --noEmit && tsup",
     "lint": "eslint src",
     "test": "vitest run"
   },
@@ -21,27 +21,19 @@
   },
   "homepage": "https://github.com/Twear81/lp-tracker#readme",
   "overrides": {
-    "uuid": "^11.0.0",
     "minimatch": "^11.0.4"
   },
   "dependencies": {
     "bottleneck": "^2.19.5",
     "discord.js": "^14.25.1",
-    "dotenv": "^18.0.9",
     "node-cron": "^4.2.1",
-    "sequelize": "^6.37.5",
-    "sqlite3": "^6.0.1",
     "twisted": "^1.83.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.13.2",
-    "@types/node-cron": "^3.0.11",
-    "@types/ws": "^8.18.1",
-    "@typescript-eslint/eslint-plugin": "^8.54.0",
-    "@typescript-eslint/parser": "^8.54.0",
+    "@types/node": "^24.19.4",
     "eslint": "^10.14.0",
     "globals": "^17.3.0",
     "tsup": "^9.0.0",
@@ -49,5 +41,8 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.54.0",
     "vitest": "^5.0.3"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

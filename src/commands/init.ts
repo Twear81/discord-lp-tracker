@@ -1,5 +1,5 @@
 import { ChannelType, SlashCommandBuilder, ChatInputCommandInteraction, MessageFlags, InteractionContextType, PermissionFlagsBits } from 'discord.js';
-import { addOrUpdateServer } from '../database/databaseHelper';
+import { upsertServer } from '../database/servers';
 import logger from '../logger/logger';
 import { getTranslations } from '../translation/translation';
 import { replyCommandError } from './commandError';
@@ -77,7 +77,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 			return;
 		}
 
-		await addOrUpdateServer(serverId, channelId, flexToggle, tftToggle, lang);
+		upsertServer({ id: serverId, channelId, flexToggle, tftToggle, lang });
 
 		await interaction.reply({
 			content: t.commands.init(channel.name ?? channelId, flexToggle, tftToggle),

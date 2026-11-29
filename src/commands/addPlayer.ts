@@ -1,9 +1,10 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags } from 'discord.js';
-import { addPlayer, countPlayersOfServer, getServer, QueueRank } from '../database/databaseHelper';
+import { countAccountsOfServer, findAccountByPuuid, subscribe } from '../database/accounts';
+import { getServer } from '../database/servers';
 import { AppError, ErrorTypes } from '../error/error';
 import { getCommandLang, replyCommandError } from './commandError';
 import { getRecentLeagueMatchIds, getRecentTFTMatchIds, getPlayerRankInfo, getSummonerByName, getTFTPlayerRankInfo, getTFTSummonerByName } from '../riot';
-import { GameQueueType } from '../tracking/GameQueueType';
+import { parseRankEntries } from '../tracking/rank';
 import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
 import { REGION_CHOICES } from '../riot/region';
@@ -12,7 +13,6 @@ import { REGION_CHOICES } from '../riot/region';
 // Every tracked player costs Riot requests on keys shared by all servers:
 // cap each server so one of them can't slow the tracking down for the others.
 // Override with MAX_PLAYERS_PER_SERVER.
-// Read on each call so it doesn't depend on when dotenv runs.
 const DEFAULT_MAX_PLAYERS_PER_SERVER = 30;
 export const getMaxPlayersPerServer = (): number => {
 	const configured = Number(process.env.MAX_PLAYERS_PER_SERVER);
@@ -46,13 +46,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 	const accountname = interaction.options.getString('accountname')!;
 	const tag = interaction.options.getString('tag')!;
 	const region = interaction.options.getString('region')!;
-	const t = getTranslations(await getCommandLang(serverId));
+	const t = getTranslations(getCommandLang(serverId));
 	try {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		// Surfaces SERVER_NOT_INITIALIZE before spending any Riot call.
-		await getServer(serverId);
-		if (await countPlayersOfServer(serverId) >= getMaxPlayersPerServer()) {
+		getServer(serverId);
+		if (countAccountsOfServer(serverId) >= getMaxPlayersPerServer()) {
 			throw new AppError(ErrorTypes.PLAYER_LIMIT_REACHED, `Server ${serverId} already tracks ${getMaxPlayersPerServer()} players`);
 		}
 
@@ -69,40 +69,34 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 			throw new AppError(ErrorTypes.PLAYER_NOT_FOUND, `No PUUID returned for ${accountname}#${tag}`);
 		}
 
-		// Fetch everything before writing anything: a Riot failure must not
-		// leave a player without lastGameID (the next cycle would announce an
-		// old game as new).
-		const [playerRankInfos, playerRankInfosTFT, leagueMatchIds, tftMatchIds] = await Promise.all([
-			getPlayerRankInfo(summoner.puuid, region),
-			getTFTPlayerRankInfo(summonerTFT.puuid, region),
-			getRecentLeagueMatchIds(summoner.puuid, region),
-			getRecentTFTMatchIds(summonerTFT.puuid, region),
-		]);
-
-		const ranks: QueueRank[] = [];
-		for (const rankInfo of [...playerRankInfos, ...playerRankInfosTFT]) {
-			if (!(rankInfo.queueType in GameQueueType)) {
-				logger.warn(`${rankInfo.queueType} was not a known queue type.`);
-				continue;
-			}
-			ranks.push({
-				queueType: GameQueueType[rankInfo.queueType as keyof typeof GameQueueType],
-				leaguePoints: rankInfo.leaguePoints ?? 0,
-				rank: rankInfo.rank ?? "",
-				tier: rankInfo.tier ?? "Unranked",
-			});
-		}
-
-		await addPlayer({
-			serverId,
+		const newAccount = {
 			puuid: summoner.puuid,
-			tftpuuid: summonerTFT.puuid,
+			tftPuuid: summonerTFT.puuid,
 			gameName: summoner.gameName!,
 			tagLine: summoner.tagLine!,
 			region,
-			lastGameID: leagueMatchIds[0] ?? null, // example -> EUW1_7294524077
-			lastTFTGameID: tftMatchIds[0] ?? null,
-		}, ranks);
+		};
+
+		// Already followed by another server: its tracking state is shared,
+		// nothing to fetch.
+		if (findAccountByPuuid(summoner.puuid)) {
+			subscribe(serverId, { ...newAccount, lastLeagueMatchId: null, lastTftMatchId: null }, new Map());
+		} else {
+			// Fetch everything before writing anything: a Riot failure must
+			// not leave an account without its last match ids (the next cycle
+			// would announce an old game as new).
+			const [playerRankInfos, playerRankInfosTFT, leagueMatchIds, tftMatchIds] = await Promise.all([
+				getPlayerRankInfo(summoner.puuid, region),
+				getTFTPlayerRankInfo(summonerTFT.puuid, region),
+				getRecentLeagueMatchIds(summoner.puuid, region),
+				getRecentTFTMatchIds(summonerTFT.puuid, region),
+			]);
+			subscribe(serverId, {
+				...newAccount,
+				lastLeagueMatchId: leagueMatchIds[0] ?? null, // example -> EUW1_7294524077
+				lastTftMatchId: tftMatchIds[0] ?? null,
+			}, parseRankEntries([...playerRankInfos, ...playerRankInfosTFT]));
+		}
 
 		await interaction.editReply({
 			content: t.commands.addPlayer.added(`${summoner.gameName}#${summoner.tagLine}`, region),

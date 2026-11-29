@@ -1,56 +1,32 @@
-import { TextChannel } from 'discord.js';
-import { getAllServer, listAllPlayerForSpecificServer, resetLastDayOfAllPlayer, getPlayerForQueueInfoForSpecificServer, listAllPlayerForQueueInfoForSpecificServer, updatePlayerGameNameAndTagLine, setLastDaySnapshotForQueueType, initializeRankForQueueType, RankValue } from '../database/databaseHelper';
-import { AppError, ErrorTypes } from '../error/error';
-import { getPlayerRankInfo, getTFTPlayerRankInfo, getAccountByPUUID } from '../riot';
-import { client } from '../client';
-import { GameQueueType } from './GameQueueType';
-import { leagueGameProcessor, processGameType, tftGameProcessor } from './gameProcessors';
+import { listAccountsOfServer, listTrackedAccounts, updateAccountName } from '../database/accounts';
+import { getQueueRank, initializeRank, listQueueRanksOfServer, resetDailyStats, setDayStartSnapshot } from '../database/ranks';
+import { listServers, listServersByAccount } from '../database/servers';
+import type { RankValue } from '../database/types';
+import logger from '../logger/logger';
+import { getAccountByPUUID, getPlayerRankInfo, getTFTPlayerRankInfo } from '../riot';
+import { fetchOutputChannel } from './channels';
+import { GameQueueType, isQueueEnabledOnServer, LEAGUE_QUEUES, TFT_QUEUES } from './GameQueueType';
+import { leagueGameProcessor, processGameType, tftGameProcessor, type TrackedAccount } from './gameProcessors';
+import { parseRankEntries, type RankEntry } from './rank';
 import { generatePlayerRecapInfo, sendRecapMessage } from './sendMessage';
 import { isTimestampInRecapRange } from './util';
-import logger from '../logger/logger';
 
-export const trackPlayers = async (firstRun: boolean): Promise<void> => {
-	logger.info('------------------------------------');
-	logger.info(`🚀 Starting player tracking cycle. First run: ${firstRun}`);
-
-	try {
-		const servers = await getAllServer();
-		logger.info(`Found ${servers.length} servers to process.`);
-
-		for (const server of servers) {
-			const players = await listAllPlayerForSpecificServer(server.serverid);
-			if (players.length === 0) {
-				logger.info(`No players to track on server ${server.serverid}.`);
-				continue;
-			}
-
-			// Add classic game processor by default because is always active
-			const gameProcessors: Promise<void>[] = [processGameType(server, players, leagueGameProcessor, firstRun)];
-
-			if (server.tfttoggle) {
-				gameProcessors.push(processGameType(server, players, tftGameProcessor, firstRun));
-			}
-
-			// Process League and TFT in parallel for the current server
-			await Promise.all(gameProcessors);
-		}
-	} catch (error) {
-		logger.error('❌ A fatal error occurred during the trackPlayer cycle:', error);
-		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to track players');
-	}
-
-	logger.info('✅ Player tracking cycle finished.');
-	logger.info('------------------------------------');
+const listTracked = (): TrackedAccount[] => {
+	const serversByAccount = listServersByAccount();
+	return listTrackedAccounts().map(account => ({ account, servers: serversByAccount.get(account.id) ?? [] }));
 };
 
-const LEAGUE_QUEUES: readonly GameQueueType[] = [GameQueueType.RANKED_SOLO_5x5, GameQueueType.RANKED_FLEX_SR, GameQueueType.RANKED_CLASH, GameQueueType.RANKED_5v5];
-const TFT_QUEUES: readonly GameQueueType[] = [GameQueueType.RANKED_TFT, GameQueueType.RANKED_TFT_DOUBLE_UP];
-
-const toRankValue = (entry: { queueType: string; rank?: string; tier?: string; leaguePoints?: number }): [GameQueueType, RankValue] | null => {
-	if (!(entry.queueType in GameQueueType) || entry.rank === undefined || entry.tier === undefined || entry.leaguePoints === undefined) {
-		return null;
-	}
-	return [GameQueueType[entry.queueType as keyof typeof GameQueueType], { rank: entry.rank, tier: entry.tier, leaguePoints: entry.leaguePoints }];
+// Each followed account is tracked once per cycle, whatever the number of
+// servers following it; its new games are announced on each of them.
+export const trackPlayers = async (firstRun: boolean): Promise<void> => {
+	logger.info(`🚀 Starting player tracking cycle. First run: ${firstRun}`);
+	const tracked = listTracked();
+	// League and TFT use different Riot keys (and rate limiters).
+	await Promise.all([
+		processGameType(leagueGameProcessor, tracked, firstRun),
+		processGameType(tftGameProcessor, tracked, firstRun),
+	]);
+	logger.info('✅ Player tracking cycle finished.');
 };
 
 /**
@@ -65,142 +41,107 @@ const toRankValue = (entry: { queueType: string; rank?: string; tier?: string; l
  *   during the downtime are caught up by the first tracking run.
  *
  * current* / old* are never touched here, except to initialize a row that has
- * no rank at all yet.
+ * no rank at all yet. Also picks up Riot ID changes.
  */
 export const initLastDayInfo = async (haveToResetLastDay: boolean): Promise<void> => {
 	logger.info('🔄 Starting initLastDayInfo cycle...');
-	try {
-		if (haveToResetLastDay) {
-			await resetLastDayOfAllPlayer();
-			logger.info('✅ All players last day info has been reset.');
-		}
+	if (haveToResetLastDay) {
+		logger.info(`✅ Daily stats reset on ${resetDailyStats()} queue row(s).`);
+	}
 
-		const servers = await getAllServer();
+	const tracked = listTracked();
+	// A failure on one account must not abort the rest.
+	const results = await Promise.allSettled(tracked.map(async ({ account, servers }) => {
+		const wantsTft = tftGameProcessor.isWanted(servers);
+		// Independent Riot calls; each may fail on its own without preventing
+		// the snapshot of what the bot already knows.
+		const [riotAccount, leagueRanks, tftRanks] = await Promise.allSettled([
+			getAccountByPUUID(account.puuid, account.region),
+			getPlayerRankInfo(account.puuid, account.region),
+			// No server shows TFT: spare the request, snapshot the stored ranks.
+			wantsTft ? getTFTPlayerRankInfo(account.tftPuuid, account.region) : Promise.reject(new Error('TFT not tracked')),
+		]);
 
-		for (const server of servers) {
-			const players = await listAllPlayerForSpecificServer(server.serverid);
-			if (players.length === 0) continue;
-
-			// A failure on one player must not abort the rest.
-			const playerResults = await Promise.allSettled(players.map(async (player) => {
-				// Independent Riot calls; each may fail on its own without
-				// preventing the snapshot of what the bot already knows.
-				const [account, leagueRanks, tftRanks] = await Promise.allSettled([
-					getAccountByPUUID(player.puuid, player.region),
-					getPlayerRankInfo(player.puuid, player.region),
-					getTFTPlayerRankInfo(player.tftpuuid, player.region),
-				]);
-
-				if (account.status === 'fulfilled') {
-					const { gameName, tagLine } = account.value;
-					if (gameName && tagLine && (gameName !== player.gameName || tagLine !== player.tagLine)) {
-						logger.info(`✏️ Updating name for ${player.gameName}#${player.tagLine} -> ${gameName}#${tagLine}...`);
-						await updatePlayerGameNameAndTagLine(server.serverid, player.puuid, gameName, tagLine);
-					}
-				}
-
-				const queuesToUpdate: Array<{ queues: readonly GameQueueType[]; puuid: string; ranks: PromiseSettledResult<Array<Parameters<typeof toRankValue>[0]>> }> = [
-					{ queues: LEAGUE_QUEUES, puuid: player.puuid, ranks: leagueRanks },
-					{ queues: TFT_QUEUES, puuid: player.tftpuuid, ranks: tftRanks },
-				];
-
-				for (const { queues, puuid, ranks } of queuesToUpdate) {
-					if (ranks.status === 'rejected') {
-						logger.warn(`⚠️ Could not fetch ranks for ${player.gameName}#${player.tagLine}, using the stored ones.`, ranks.reason);
-					}
-					const fetched = new Map(ranks.status === 'fulfilled'
-						? ranks.value.map(toRankValue).filter((entry): entry is [GameQueueType, RankValue] => entry !== null)
-						: []);
-
-					for (const queueType of queues) {
-						const row = await getPlayerForQueueInfoForSpecificServer(server.serverid, puuid, queueType);
-						const fetchedRank = fetched.get(queueType);
-
-						if (row.currentTier == null && fetchedRank) {
-							await initializeRankForQueueType(server.serverid, puuid, queueType, fetchedRank);
-							continue;
-						}
-
-						const hasTodaySnapshot = row.lastDayDate != null && isTimestampInRecapRange(row.lastDayDate.valueOf());
-						if (hasTodaySnapshot) continue;
-
-						if (haveToResetLastDay || ranks.status === 'rejected') {
-							const stored = row.currentTier != null && row.currentRank != null && row.currentLP != null
-								? { rank: row.currentRank, tier: row.currentTier, leaguePoints: row.currentLP }
-								: null;
-							await setLastDaySnapshotForQueueType(server.serverid, puuid, queueType, stored);
-						} else {
-							await setLastDaySnapshotForQueueType(server.serverid, puuid, queueType, fetchedRank ?? null);
-						}
-					}
-				}
-			}));
-
-			for (const [index, result] of playerResults.entries()) {
-				if (result.status === 'rejected') {
-					logger.error(`❌  A fatal error occurred during initLastDayInfo for player: ${players[index].puuid} :`, result.reason);
-				}
+		if (riotAccount.status === 'fulfilled') {
+			const { gameName, tagLine } = riotAccount.value;
+			if (gameName && tagLine && (gameName !== account.gameName || tagLine !== account.tagLine)) {
+				logger.info(`✏️ Riot ID changed: ${account.gameName}#${account.tagLine} -> ${gameName}#${tagLine}`);
+				updateAccountName(account.id, gameName, tagLine);
 			}
 		}
 
-		logger.info('✅ initLastDayInfo cycle finished successfully.');
-	} catch (error) {
-		logger.error('❌ A fatal error occurred during initLastDayInfo:', error);
-		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to initialize last day info');
+		const now = Date.now();
+		const groups: Array<{ queues: readonly GameQueueType[]; ranks: PromiseSettledResult<RankEntry[]> }> = [
+			{ queues: LEAGUE_QUEUES, ranks: leagueRanks },
+			{ queues: TFT_QUEUES, ranks: tftRanks },
+		];
+		for (const { queues, ranks } of groups) {
+			if (ranks.status === 'rejected' && (wantsTft || queues === LEAGUE_QUEUES)) {
+				logger.warn(`⚠️ Could not fetch ranks for ${account.gameName}#${account.tagLine}, using the stored ones.`, ranks.reason);
+			}
+			const fetched = ranks.status === 'fulfilled' ? parseRankEntries(ranks.value) : new Map<GameQueueType, RankValue>();
+
+			for (const queueType of queues) {
+				const row = getQueueRank(account.id, queueType);
+				const fetchedRank = fetched.get(queueType);
+
+				if (row.currentTier == null && fetchedRank) {
+					initializeRank(account.id, queueType, fetchedRank, now);
+					continue;
+				}
+
+				if (row.dayStartAt != null && isTimestampInRecapRange(row.dayStartAt)) continue;
+
+				if (haveToResetLastDay || ranks.status === 'rejected') {
+					const stored = row.currentTier != null && row.currentRank != null && row.currentLP != null
+						? { tier: row.currentTier, rank: row.currentRank, leaguePoints: row.currentLP }
+						: null;
+					setDayStartSnapshot(account.id, queueType, stored, now);
+				} else {
+					setDayStartSnapshot(account.id, queueType, fetchedRank ?? null, now);
+				}
+			}
+		}
+	}));
+
+	for (const [index, result] of results.entries()) {
+		if (result.status === 'rejected') {
+			const { account } = tracked[index];
+			logger.error(`❌ initLastDayInfo failed for ${account.gameName}#${account.tagLine}:`, result.reason);
+		}
 	}
+	logger.info('✅ initLastDayInfo cycle finished.');
 };
+
+const DAILY_RECAP_QUEUES: readonly GameQueueType[] = [
+	GameQueueType.RANKED_SOLO_5x5,
+	GameQueueType.RANKED_FLEX_SR,
+	GameQueueType.RANKED_CLASH,
+	GameQueueType.RANKED_5v5,
+	GameQueueType.RANKED_TFT,
+	GameQueueType.RANKED_TFT_DOUBLE_UP,
+];
 
 export const generateRecapOfTheDay = async (): Promise<void> => {
 	logger.info('📝 Starting daily recap generation...');
-	try {
-		const servers = await getAllServer();
-		for (const server of servers) {
-			const currentServerID = server.serverid;
+	for (const server of listServers()) {
+		// One server's failure must not cost the others their recap.
+		try {
+			const accounts = listAccountsOfServer(server.id);
+			if (accounts.length === 0) continue;
 
-			// channels.fetch() throws (Unknown Channel) instead of returning null
-			// when the channel was deleted — catch and skip this server only.
-			let channel: TextChannel;
-			try {
-				channel = await client.channels.fetch(server.channelid) as TextChannel;
-			} catch (error) {
-				logger.error(`❌ Failed to find channel with ID ${server.channelid} for server ${currentServerID}. Skipping recap.`, error);
-				continue;
-			}
+			const channel = await fetchOutputChannel(server);
+			if (!channel) continue;
 
-			const players = await listAllPlayerForSpecificServer(currentServerID);
-			if (players.length === 0) {
-				logger.info(`No players to send recap for on server ${currentServerID}.`);
-				continue;
-			}
-
-			// Define a function to process a specific queue type
-			const processQueue = async (queueType: GameQueueType, enabled: boolean) => {
-				if (!enabled) return;
-
-				const playersQueueInfo = await listAllPlayerForQueueInfoForSpecificServer(currentServerID, queueType);
-				const recapInfo = generatePlayerRecapInfo(players, playersQueueInfo);
-
+			for (const queueType of DAILY_RECAP_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue))) {
+				const recapInfo = generatePlayerRecapInfo(accounts, listQueueRanksOfServer(server.id, queueType));
 				if (recapInfo.length > 0) {
 					await sendRecapMessage(channel, recapInfo, queueType, server.lang);
-				} else {
-					logger.info(`No players with games found for ${GameQueueType[queueType]} on server ${currentServerID}.`);
 				}
-			};
-
-			// Process all queue types in parallel
-			await Promise.all([
-				processQueue(GameQueueType.RANKED_SOLO_5x5, true),
-				processQueue(GameQueueType.RANKED_FLEX_SR, server.flextoggle),
-				processQueue(GameQueueType.RANKED_CLASH, true),
-				processQueue(GameQueueType.RANKED_5v5, true),
-				processQueue(GameQueueType.RANKED_TFT, server.tfttoggle),
-				processQueue(GameQueueType.RANKED_TFT_DOUBLE_UP, server.tfttoggle)
-			]);
+			}
+		} catch (error) {
+			logger.error(`❌ Daily recap failed for server ${server.id}:`, error);
 		}
-
-		logger.info('✅ Daily recap generation finished successfully.');
-	} catch (error) {
-		logger.error('❌ A fatal error occurred during recap generation:', error);
-		throw new AppError(ErrorTypes.DATABASE_ERROR, 'Failed to generate the recap');
 	}
+	logger.info('✅ Daily recap generation finished.');
 };

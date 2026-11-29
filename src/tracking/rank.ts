@@ -1,5 +1,7 @@
-// Pure rank-comparison helpers, extracted from databaseHelper so they can be
-// unit-tested without pulling in Sequelize models.
+// Pure rank helpers, kept free of database and Discord imports so they can be
+// unit-tested.
+import type { RankValue } from '../database/types';
+import { GameQueueType, isGameQueueType } from './GameQueueType';
 
 export interface RankSortable {
 	currentRank: string | null;
@@ -37,4 +39,22 @@ export const sortPlayersByRank = <T extends RankSortable>(players: T[]): T[] => 
 		return player.currentRank !== null && player.currentTier !== null && player.currentLP !== null;
 	});
 	return filteredPlayers.sort((a, b) => comparePlayers(a, b));
+};
+
+export interface RankEntry {
+	queueType: string;
+	tier?: string;
+	rank?: string;
+	leaguePoints?: number;
+}
+
+// League-V4 / TFT-League entries of the tracked queues that carry a full rank
+// (TFT fields are optional in twisted; unknown queues are ignored).
+export const parseRankEntries = (entries: readonly RankEntry[]): Map<GameQueueType, RankValue> => {
+	const ranks = new Map<GameQueueType, RankValue>();
+	for (const { queueType, tier, rank, leaguePoints } of entries) {
+		if (!isGameQueueType(queueType) || tier === undefined || rank === undefined || leaguePoints === undefined) continue;
+		ranks.set(queueType, { tier, rank, leaguePoints });
+	}
+	return ranks;
 };

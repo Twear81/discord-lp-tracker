@@ -6,7 +6,7 @@ import { inspect } from 'util';
 const fileRotateTransport = new transports.DailyRotateFile({
 	filename: 'logs/%DATE%.log', // File name format: logs/YYYY-MM-DD.log
 	datePattern: 'YYYY-MM-DD',
-	maxFiles: '2d', // Keep log files for 2 days
+	maxFiles: '14d', // Keep log files for 14 days
 	maxSize: '20m', // Maximum size of each log file (e.g., 20 megabytes)
 	level: 'info', // Minimum level to log to the file (info, warn, error)
 	format: format.combine(
@@ -20,6 +20,8 @@ const fileRotateTransport = new transports.DailyRotateFile({
 const logger = createLogger({
 	// Default level for all transports unless overridden
 	level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+	// Keep the test output readable (and out of logs/).
+	silent: process.env.VITEST === 'true',
 
 	format: format.combine(
 		format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
