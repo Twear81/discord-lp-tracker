@@ -8,6 +8,7 @@ interface ServerRow {
 	channelId: string;
 	flexToggle: number;
 	tftToggle: number;
+	inhouseToggle: number;
 	lang: string;
 }
 
@@ -16,25 +17,28 @@ const toServer = (row: ServerRow): ServerInfo => ({
 	channelId: row.channelId,
 	flexToggle: toBoolean(row.flexToggle),
 	tftToggle: toBoolean(row.tftToggle),
+	inhouseToggle: toBoolean(row.inhouseToggle),
 	lang: row.lang,
 });
 
-const SERVER_COLUMNS = 'id, channelId, flexToggle, tftToggle, lang';
+const SERVER_COLUMNS = 'id, channelId, flexToggle, tftToggle, inhouseToggle, lang';
 
 export const upsertServer = (server: ServerInfo): void => {
 	execute(`
-		INSERT INTO servers (id, channelId, flexToggle, tftToggle, lang, createdAt)
-		VALUES (:id, :channelId, :flexToggle, :tftToggle, :lang, :now)
+		INSERT INTO servers (id, channelId, flexToggle, tftToggle, inhouseToggle, lang, createdAt)
+		VALUES (:id, :channelId, :flexToggle, :tftToggle, :inhouseToggle, :lang, :now)
 		ON CONFLICT (id) DO UPDATE SET
 			channelId = excluded.channelId,
 			flexToggle = excluded.flexToggle,
 			tftToggle = excluded.tftToggle,
+			inhouseToggle = excluded.inhouseToggle,
 			lang = excluded.lang
 	`, {
 		id: server.id,
 		channelId: server.channelId,
 		flexToggle: fromBoolean(server.flexToggle),
 		tftToggle: fromBoolean(server.tftToggle),
+		inhouseToggle: fromBoolean(server.inhouseToggle),
 		lang: server.lang,
 		now: Date.now(),
 	});
@@ -60,7 +64,7 @@ export const listServers = (): ServerInfo[] =>
 // accountId -> the servers that follow it.
 export const listServersByAccount = (): Map<number, ServerInfo[]> => {
 	const rows = queryAll<ServerRow & { accountId: number }>(`
-		SELECT s.id, s.channelId, s.flexToggle, s.tftToggle, s.lang, sub.accountId
+		SELECT s.id, s.channelId, s.flexToggle, s.tftToggle, s.inhouseToggle, s.lang, sub.accountId
 		FROM subscriptions sub JOIN servers s ON s.id = sub.serverId
 		ORDER BY s.createdAt
 	`);
@@ -73,19 +77,21 @@ export const listServersByAccount = (): Map<number, ServerInfo[]> => {
 	return byAccount;
 };
 
-export type ServerSettings = Partial<Pick<ServerInfo, 'flexToggle' | 'tftToggle' | 'lang'>>;
+export type ServerSettings = Partial<Pick<ServerInfo, 'flexToggle' | 'tftToggle' | 'inhouseToggle' | 'lang'>>;
 
 export const updateServerSettings = (serverId: string, settings: ServerSettings): void => {
 	const changes = execute(`
 		UPDATE servers SET
 			flexToggle = coalesce(:flexToggle, flexToggle),
 			tftToggle = coalesce(:tftToggle, tftToggle),
+			inhouseToggle = coalesce(:inhouseToggle, inhouseToggle),
 			lang = coalesce(:lang, lang)
 		WHERE id = :id
 	`, {
 		id: serverId,
 		flexToggle: settings.flexToggle === undefined ? null : fromBoolean(settings.flexToggle),
 		tftToggle: settings.tftToggle === undefined ? null : fromBoolean(settings.tftToggle),
+		inhouseToggle: settings.inhouseToggle === undefined ? null : fromBoolean(settings.inhouseToggle),
 		lang: settings.lang ?? null,
 	});
 	if (changes === 0) {

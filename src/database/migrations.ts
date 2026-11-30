@@ -29,6 +29,13 @@ export const MIGRATIONS: readonly Migration[] = [
 			}
 		},
 	},
+	{
+		version: 2,
+		description: 'servers.inhouseToggle (tournament-code custom games, off by default)',
+		up: (db) => {
+			db.exec('ALTER TABLE servers ADD COLUMN inhouseToggle INTEGER NOT NULL DEFAULT 0');
+		},
+	},
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

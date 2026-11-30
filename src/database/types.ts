@@ -5,6 +5,7 @@ export interface ServerInfo {
 	channelId: string;
 	flexToggle: boolean;
 	tftToggle: boolean;
+	inhouseToggle: boolean;
 	lang: string;
 }
 

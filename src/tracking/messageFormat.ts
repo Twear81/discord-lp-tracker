@@ -13,6 +13,7 @@ export const QUEUE_COLORS: Record<GameQueueType, ColorResolvable> = {
 	[GameQueueType.RANKED_5v5]: "#2ECC71",
 	[GameQueueType.RANKED_TFT]: "#1DB954",
 	[GameQueueType.RANKED_TFT_DOUBLE_UP]: "#FFC72C",
+	[GameQueueType.INHOUSE]: "#E67E22",
 };
 
 export const riotIdOf = (account: Account): string => `${account.gameName}#${account.tagLine}`;

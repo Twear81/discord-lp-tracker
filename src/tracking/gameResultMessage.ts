@@ -5,7 +5,7 @@ import type { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
 import { getChampionIconUrl, getChampionInfo, getTraitNameResolver, type NameResolver } from '../riot/ddragon';
 import { getTeamRankLabelFromPosition } from '../riot/matchStats';
 import { type GameTranslations, getTranslations } from '../translation/translation';
-import type { GameQueueType } from './GameQueueType';
+import { type GameQueueType, isUnrankedQueue } from './GameQueueType';
 import type { GameResult } from './gameProcessors';
 import { clampFieldValue, formatRankLine, formatSignedLP, riotIdOf } from './messageFormat';
 import { getDurationString } from './util';
@@ -65,7 +65,8 @@ export const buildLeagueGameResultMessage = (account: Account, game: PlayerLeagu
 		.setTitle(`${game.win ? '✅' : '❌'} ${outcome} · ${assets.championName}`)
 		.setURL(`https://www.leagueofgraphs.com/match/${account.region.toLowerCase()}/${matchNumber(matchId)}#participant${game.participantNumber}`)
 		.setThumbnail(assets.thumbnailUrl)
-		.setDescription(resultDescription(t, result))
+		// Unranked queues (inhouses): no LP nor rank to show.
+		.setDescription(isUnrankedQueue(game.queueType) ? null : resultDescription(t, result))
 		.addFields(
 			{ name: t.kda, value: `${game.kills}/${game.deaths}/${game.assists} (${kdaRatio.toFixed(2)})`, inline: true },
 			{ name: t.score, value: `${game.scoreRating.toFixed(2)}${teamRank}`, inline: true },

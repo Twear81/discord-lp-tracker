@@ -23,7 +23,7 @@ const newAccount = (puuid: string, overrides: Partial<NewAccount> = {}): NewAcco
 });
 
 const server = (id: string, overrides: Partial<Parameters<typeof upsertServer>[0]> = {}) =>
-	upsertServer({ id, channelId: `channel-${id}`, flexToggle: true, tftToggle: true, lang: 'fr', ...overrides });
+	upsertServer({ id, channelId: `channel-${id}`, flexToggle: true, tftToggle: true, inhouseToggle: false, lang: 'fr', ...overrides });
 
 const leagueGame = (overrides: Partial<PlayerLeagueGameInfo> = {}): PlayerLeagueGameInfo => ({
 	matchId: 'EUW1_1',
@@ -90,11 +90,12 @@ describe('database', () => {
 	describe('servers', () => {
 		it('upserts, reads and updates the settings', () => {
 			server('g1', { flexToggle: false });
-			expect(getServer('g1')).toEqual({ id: 'g1', channelId: 'channel-g1', flexToggle: false, tftToggle: true, lang: 'fr' });
+			expect(getServer('g1')).toEqual({ id: 'g1', channelId: 'channel-g1', flexToggle: false, tftToggle: true, inhouseToggle: false, lang: 'fr' });
 
 			updateServerSettings('g1', { lang: 'en' });
 			updateServerSettings('g1', { flexToggle: true });
-			expect(getServer('g1')).toMatchObject({ flexToggle: true, tftToggle: true, lang: 'en' });
+			updateServerSettings('g1', { inhouseToggle: true });
+			expect(getServer('g1')).toMatchObject({ flexToggle: true, tftToggle: true, inhouseToggle: true, lang: 'en' });
 
 			server('g1', { channelId: 'other' });
 			expect(getServer('g1').channelId).toBe('other');
@@ -278,11 +279,12 @@ describe('legacy import', () => {
 
 	it('merges the per-server players into shared accounts', () => {
 		const db = createLegacyDatabase();
-		expect(applyMigrations(db)).toEqual([1]);
+		expect(applyMigrations(db)).toEqual([1, 2]);
 
-		expect(queryAll('SELECT id, flexToggle, tftToggle, lang FROM servers ORDER BY id')).toEqual([
-			{ id: 'g1', flexToggle: 1, tftToggle: 0, lang: 'fr' },
-			{ id: 'g2', flexToggle: 0, tftToggle: 1, lang: 'en' },
+		// Migration 2: inhouses off for the existing servers.
+		expect(queryAll('SELECT id, flexToggle, tftToggle, inhouseToggle, lang FROM servers ORDER BY id')).toEqual([
+			{ id: 'g1', flexToggle: 1, tftToggle: 0, inhouseToggle: 0, lang: 'fr' },
+			{ id: 'g2', flexToggle: 0, tftToggle: 1, inhouseToggle: 0, lang: 'en' },
 		]);
 
 		// The most recently updated row gives the name; the most advanced

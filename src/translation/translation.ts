@@ -52,7 +52,7 @@ export interface YearlyRecapCommandTranslations {
 export interface CommandTranslations {
     initRequired: string;
     unexpectedError: string;
-    init: (channelName: string, flexTracked: boolean, tftTracked: boolean) => string;
+    init: (channelName: string, flexTracked: boolean, tftTracked: boolean, inhouseTracked: boolean) => string;
     initMissingPermissions: (channelName: string, permissions: string) => string;
     addPlayer: {
         added: (riotId: string, region: string) => string;
@@ -66,6 +66,7 @@ export interface CommandTranslations {
     };
     flexToggle: (enabled: boolean) => string;
     tftToggle: (enabled: boolean) => string;
+    inhouseToggle: (enabled: boolean) => string;
     languageChanged: string;
 }
 
@@ -159,6 +160,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "Classé 5v5",
             [GameQueueType.RANKED_TFT]: "TFT Classé",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "TFT Double Classé",
+            [GameQueueType.INHOUSE]: "Inhouse",
         },
         gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
             `**${riotId}** — ${outcome} en ${queue}${lp ? ` (${lp})` : ""}`,
@@ -169,6 +171,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "📈 Récap quotidien 5v5",
             [GameQueueType.RANKED_TFT]: "📈 Récap quotidien TFT",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 Récap quotidien TFT Double",
+            [GameQueueType.INHOUSE]: "🏠 Récap quotidien Inhouse",
         },
         monthlyRecapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "📅 Récap mensuel SoloQ",
@@ -177,6 +180,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "📅 Récap mensuel 5v5",
             [GameQueueType.RANKED_TFT]: "📅 Récap mensuel TFT",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 Récap mensuel TFT Double",
+            [GameQueueType.INHOUSE]: "🏠 Récap mensuel Inhouse",
         },
         yearlyRecapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "🎆 Récap annuel SoloQ",
@@ -185,6 +189,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "🎆 Récap annuel 5v5",
             [GameQueueType.RANKED_TFT]: "🎆 Récap annuel TFT",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 Récap annuel TFT Double",
+            [GameQueueType.INHOUSE]: "🏠 Récap annuel Inhouse",
         },
         league: "LP",
         unranked: "Non classé",
@@ -215,6 +220,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "🏆 Classement 5v5",
             [GameQueueType.RANKED_TFT]: "🏆 Classement TFT",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🏆 Classement TFT Double",
+            [GameQueueType.INHOUSE]: "🏆 Classement Inhouse",
         },
         leaderboard: {
             description: "Voici les joueurs classés du plus fort au plus faible :",
@@ -246,7 +252,7 @@ const allTranslations = {
                 "Bienvenue ! Voici les commandes pour bien utiliser le bot :",
                 "",
                 "🔹 **Initialisation**",
-                "➜ `/init` : Initialise le bot pour votre serveur (salon, suivi Flex/TFT, langue).",
+                "➜ `/init` : Initialise le bot pour votre serveur (salon, suivi Flex/TFT/Inhouse, langue).",
                 "",
                 "🔹 **Ajout de joueurs**",
                 "➜ `/addplayer accountname:<nom> tag:<tag> region:<région>` : Ajoute un joueur à la liste de suivi.",
@@ -259,6 +265,7 @@ const allTranslations = {
                 "🔹 **Configuration**",
                 "➜ `/flextoggle` : Active ou désactive le suivi des parties Flex.",
                 "➜ `/tfttoggle` : Active ou désactive le suivi des parties TFT (solo et double).",
+                "➜ `/inhousetoggle` : Active ou désactive le suivi des inhouses (parties personnalisées à code de tournoi, ex. DPM).",
                 "➜ `/language` : Change la langue du bot (fr/en).",
                 "",
                 "🔹 **Récapitulatif mensuel manuel**",
@@ -280,8 +287,8 @@ const allTranslations = {
         commands: {
             initRequired: "⚠️ Le bot n'est pas encore configuré sur ce serveur : lancez d'abord `/init`.",
             unexpectedError: "❌ Une erreur inattendue est survenue, contactez le développeur.",
-            init: (channelName: string, flexTracked: boolean, tftTracked: boolean) =>
-                `✅ Bot configuré dans #${channelName}. Flex : ${flexTracked ? "suivie" : "non suivie"} · TFT : ${tftTracked ? "suivi" : "non suivi"} · Langue : français.`,
+            init: (channelName: string, flexTracked: boolean, tftTracked: boolean, inhouseTracked: boolean) =>
+                `✅ Bot configuré dans #${channelName}. Flex : ${flexTracked ? "suivie" : "non suivie"} · TFT : ${tftTracked ? "suivi" : "non suivi"} · Inhouse : ${inhouseTracked ? "suivies" : "non suivies"} · Langue : français.`,
             initMissingPermissions: (channelName: string, permissions: string) =>
                 `❌ Le bot ne peut pas publier dans #${channelName}. Permissions manquantes : ${permissions}.`,
             addPlayer: {
@@ -296,6 +303,7 @@ const allTranslations = {
             },
             flexToggle: (enabled: boolean) => enabled ? "✅ Les parties Flex sont maintenant suivies." : "⏸️ Les parties Flex ne sont plus suivies.",
             tftToggle: (enabled: boolean) => enabled ? "✅ Les parties TFT (solo et double) sont maintenant suivies." : "⏸️ Les parties TFT (solo et double) ne sont plus suivies.",
+            inhouseToggle: (enabled: boolean) => enabled ? "✅ Les inhouses (parties personnalisées à code de tournoi, ex. DPM) sont maintenant suivies." : "⏸️ Les inhouses ne sont plus suivies.",
             languageChanged: "✅ Le bot parle maintenant français.",
         },
         monthNames: ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'],
@@ -338,6 +346,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "Ranked 5v5",
             [GameQueueType.RANKED_TFT]: "Ranked TFT",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "Ranked TFT Double Up",
+            [GameQueueType.INHOUSE]: "Inhouse",
         },
         gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
             `**${riotId}** — ${outcome} in ${queue}${lp ? ` (${lp})` : ""}`,
@@ -348,6 +357,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "📈 5v5 daily recap",
             [GameQueueType.RANKED_TFT]: "📈 TFT daily recap",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 TFT Double daily recap",
+            [GameQueueType.INHOUSE]: "🏠 Inhouse daily recap",
         },
         monthlyRecapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "📅 SoloQ monthly recap",
@@ -356,6 +366,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "📅 5v5 monthly recap",
             [GameQueueType.RANKED_TFT]: "📅 TFT monthly recap",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 TFT Double monthly recap",
+            [GameQueueType.INHOUSE]: "🏠 Inhouse monthly recap",
         },
         yearlyRecapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "🎆 SoloQ yearly recap",
@@ -364,6 +375,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "🎆 5v5 yearly recap",
             [GameQueueType.RANKED_TFT]: "🎆 TFT yearly recap",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 TFT Double yearly recap",
+            [GameQueueType.INHOUSE]: "🏠 Inhouse yearly recap",
         },
         league: "LP",
         unranked: "Unranked",
@@ -394,6 +406,7 @@ const allTranslations = {
             [GameQueueType.RANKED_5v5]: "🏆 5v5 Leaderboard",
             [GameQueueType.RANKED_TFT]: "🏆 TFT Leaderboard",
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🏆 TFT Double Leaderboard",
+            [GameQueueType.INHOUSE]: "🏆 Inhouse Leaderboard",
         },
         leaderboard: {
             description: "Here are the players ranked from strongest to weakest:",
@@ -425,7 +438,7 @@ const allTranslations = {
                 "Welcome! Here are the commands to use the bot properly:",
                 "",
                 "🔹 **Initialization**",
-                "➜ `/init` : Initializes the bot for your server (channel, Flex/TFT tracking, language).",
+                "➜ `/init` : Initializes the bot for your server (channel, Flex/TFT/Inhouse tracking, language).",
                 "",
                 "🔹 **Adding Players**",
                 "➜ `/addplayer accountname:<name> tag:<tag> region:<region>` : Adds a player to the tracking list.",
@@ -438,6 +451,7 @@ const allTranslations = {
                 "🔹 **Settings**",
                 "➜ `/flextoggle` : Enables or disables Flex game tracking.",
                 "➜ `/tfttoggle` : Enables or disables TFT game tracking (solo and double up).",
+                "➜ `/inhousetoggle` : Enables or disables inhouse tracking (tournament-code custom games, e.g. DPM).",
                 "➜ `/language` : Changes the bot language (fr/en).",
                 "",
                 "🔹 **Manual Monthly Recap**",
@@ -459,8 +473,8 @@ const allTranslations = {
         commands: {
             initRequired: "⚠️ The bot is not set up on this server yet: run `/init` first.",
             unexpectedError: "❌ An unexpected error occurred, contact the developer.",
-            init: (channelName: string, flexTracked: boolean, tftTracked: boolean) =>
-                `✅ Bot set up in #${channelName}. Flex: ${flexTracked ? "tracked" : "not tracked"} · TFT: ${tftTracked ? "tracked" : "not tracked"} · Language: English.`,
+            init: (channelName: string, flexTracked: boolean, tftTracked: boolean, inhouseTracked: boolean) =>
+                `✅ Bot set up in #${channelName}. Flex: ${flexTracked ? "tracked" : "not tracked"} · TFT: ${tftTracked ? "tracked" : "not tracked"} · Inhouse: ${inhouseTracked ? "tracked" : "not tracked"} · Language: English.`,
             initMissingPermissions: (channelName: string, permissions: string) =>
                 `❌ The bot can't post in #${channelName}. Missing permissions: ${permissions}.`,
             addPlayer: {
@@ -475,6 +489,7 @@ const allTranslations = {
             },
             flexToggle: (enabled: boolean) => enabled ? "✅ Flex games are now tracked." : "⏸️ Flex games are no longer tracked.",
             tftToggle: (enabled: boolean) => enabled ? "✅ TFT games (solo and double up) are now tracked." : "⏸️ TFT games (solo and double up) are no longer tracked.",
+            inhouseToggle: (enabled: boolean) => enabled ? "✅ Inhouse games (tournament-code custom games, e.g. DPM) are now tracked." : "⏸️ Inhouse games are no longer tracked.",
             languageChanged: "✅ The bot now speaks English.",
         },
         monthNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],

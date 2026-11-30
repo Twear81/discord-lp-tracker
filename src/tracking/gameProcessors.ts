@@ -8,7 +8,7 @@ import { AppError, ErrorTypes } from '../error/error';
 import logger from '../logger/logger';
 import { getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeagueMatchIds, getRecentTFTMatchIds, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, type PlayerLeagueGameInfo, type PlayerTFTGameInfo } from '../riot';
 import { fetchOutputChannel } from './channels';
-import { type GameQueueType, isQueueEnabledOnServer } from './GameQueueType';
+import { type GameQueueType, isQueueEnabledOnServer, isUnrankedQueue } from './GameQueueType';
 import { parseRankEntries, type RankEntry } from './rank';
 import { sendLeagueGameResultMessage, sendTFTGameResultMessage } from './gameResultMessage';
 import { getLPGainFromSnapshot, getNewMatchIds, isGameDurationValid, isRankUpdatePending, isTimestampInRecapRange, isTooOldToAnnounce, planMatches, type RankSnapshot } from './util';
@@ -177,8 +177,10 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 	const { account } = tracked;
 	const tag = `[${processor.label}]`;
 
-	const ranks = parseRankEntries(await processor.fetchRanks(processor.getPuuid(account), account.region));
-	const newRank = ranks.get(game.queueType);
+	// Unranked queues (inhouses) have no rank to fetch nor to wait for.
+	const newRank = isUnrankedQueue(game.queueType)
+		? undefined
+		: parseRankEntries(await processor.fetchRanks(processor.getPuuid(account), account.region)).get(game.queueType);
 
 	// Riot hasn't applied the LP change yet: write nothing so the next cycle
 	// processes this match again. Not on the first run, which only catches

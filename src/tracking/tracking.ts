@@ -121,6 +121,7 @@ const DAILY_RECAP_QUEUES: readonly GameQueueType[] = [
 	GameQueueType.RANKED_5v5,
 	GameQueueType.RANKED_TFT,
 	GameQueueType.RANKED_TFT_DOUBLE_UP,
+	GameQueueType.INHOUSE,
 ];
 
 export const generateRecapOfTheDay = async (): Promise<void> => {

@@ -65,6 +65,13 @@ describe('buildLeagueGameResultMessage', () => {
 		expect(embed.data.description).toBe('Unranked');
 	});
 
+	it('shows no LP nor rank for an inhouse', () => {
+		const { content, embed } = buildLeagueGameResultMessage(account, { ...leagueGame, queueType: GameQueueType.INHOUSE }, { rank: null, lpChange: null }, 'EUW1_42', 'fr', assets);
+		expect(content).toBe('**Le Joueur#EUW** — Victoire en Inhouse');
+		expect(embed.data.description).toBeUndefined();
+		expect(embed.data.footer?.text).toBe('Inhouse');
+	});
+
 	it('closes the embed with the custom messages, one quoted line each', () => {
 		const { embed } = buildLeagueGameResultMessage(account, { ...leagueGame, customMessage: 'Un massacre !\nMVP' }, { rank: gold, lpChange: -18 }, 'EUW1_42', 'fr', assets);
 		expect(embed.data.description).toBe('**-18 LP** · 🟨 Or II · 62 LP');

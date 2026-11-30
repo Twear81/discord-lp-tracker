@@ -77,6 +77,10 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			case 710:
 				queueType = GameQueueType.RANKED_5v5;
 				break;
+			// Tournament-code custom games (DPM inhouses…).
+			case 3130:
+				queueType = GameQueueType.INHOUSE;
+				break;
 			default:
 				throw new AppError(ErrorTypes.UNTRACKED_QUEUE, `Queue type not found for queueId:${queueId} for game:${gameID}`);
 		}

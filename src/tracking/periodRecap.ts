@@ -3,15 +3,15 @@ import { listLeagueGamesInRange, listTFTGamesInRange } from '../database/games';
 import { getServer, listServers } from '../database/servers';
 import type { Account } from '../database/types';
 import { fetchOutputChannel } from './channels';
-import { GameQueueType, isQueueEnabledOnServer, LEAGUE_QUEUES, TFT_QUEUES } from './GameQueueType';
+import { ALL_LEAGUE_QUEUES, GameQueueType, isQueueEnabledOnServer, isUnrankedQueue, TFT_QUEUES } from './GameQueueType';
 import { type PeriodQueueRecap, type PlayerRecapStats, sendPeriodRecap } from './recapMessages';
 import { calculateLeagueStats, calculateTFTStats, describePeriod, getPeriodRange, getTopEntries, type RecapGame, type RecapPeriod, splitTraits } from './recapStats';
 import logger from '../logger/logger';
 
-// Per-player stats of one queue, best LP gain first, and the server's most
+// Per-player stats of one queue, best LP gain (or most wins without LP) first, and the server's most
 // played name (champion / trait) of the queue; players without a game in
 // that queue are left out.
-const queueRecap = <TGame extends RecapGame & { queueType: string }, TStats extends { totalLPGain: number }>(
+const queueRecap = <TGame extends RecapGame & { queueType: string }, TStats extends { totalLPGain: number; wins: number; winrate: number }>(
 	players: Account[],
 	gamesByPlayer: Map<number, TGame[]>,
 	queueType: GameQueueType,
@@ -23,7 +23,10 @@ const queueRecap = <TGame extends RecapGame & { queueType: string }, TStats exte
 		.filter(({ games }) => games.length > 0);
 	const entries: PlayerRecapStats<TStats>[] = played
 		.map(({ player, games }) => ({ player, stats: calculate(games) }))
-		.sort((a, b) => b.stats.totalLPGain - a.stats.totalLPGain);
+		// Without LP (inhouses), the most wins come first.
+		.sort((a, b) => isUnrankedQueue(queueType)
+			? b.stats.wins - a.stats.wins || b.stats.winrate - a.stats.winrate
+			: b.stats.totalLPGain - a.stats.totalLPGain);
 	return { queueType, entries, favorite: getTopEntries(played.flatMap(({ games }) => games), namesOf, 1)[0] };
 };
 
@@ -54,7 +57,7 @@ const generateRecap = async (period: RecapPeriod, serverId?: string): Promise<vo
 
 			// Flex and TFT follow the server toggles, like the daily recap.
 			const recaps: PeriodQueueRecap[] = [
-				...LEAGUE_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue)).map(queueType => ({
+				...ALL_LEAGUE_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue)).map(queueType => ({
 					kind: 'league' as const,
 					...queueRecap(players, leagueGamesByPlayer, queueType, games => calculateLeagueStats(games, server.lang), game => [game.championName]),
 				})),

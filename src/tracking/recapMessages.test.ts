@@ -63,6 +63,20 @@ describe('generateDailyPlayerRecaps', () => {
 		expect(recaps.map(recap => recap.account.gameName)).toEqual(['Carol', 'Bob', 'Alice']);
 	});
 
+	it('keeps inhouse players without a rank, best win balance first', () => {
+		const inhouse = (accountId: number, dayWins: number, dayLosses: number) => queueRank(accountId, {
+			queueType: GameQueueType.INHOUSE, currentTier: null, currentRank: null, currentLP: null,
+			dayStartTier: null, dayStartRank: null, dayStartLP: null, dayWins, dayLosses,
+		});
+		const recaps = generateDailyPlayerRecaps([alice, bob, carol], [inhouse(1, 1, 2), inhouse(2, 3, 1), inhouse(3, 2, 0)], new Map());
+		expect(recaps.map(recap => [recap.account.gameName, recap.lpChange])).toEqual([['Bob', null], ['Carol', null], ['Alice', null]]);
+
+		const [embed] = buildDailyRecapEmbeds([{ queueType: GameQueueType.INHOUSE, players: recaps }], DAY, 'fr');
+		expect(embed.data.title).toBe('🏠 Récap quotidien Inhouse — dimanche 29 novembre');
+		expect(embed.data.description).toBeUndefined();
+		expect(embed.data.fields?.[0]).toEqual({ name: '🥇 Bob#EUW', value: '🏆 3V – 1D (75%)', inline: false });
+	});
+
 	it('does not invent an LP change without a start-of-day rank', () => {
 		const [recap] = generateDailyPlayerRecaps([alice], [queueRank(1, { dayStartTier: null, dayStartRank: null, dayStartLP: null })], new Map());
 		expect(recap.lpChange).toBeNull();
@@ -162,6 +176,12 @@ describe('buildPeriodRecapEmbeds', () => {
 	it('hides a best month that lost LP', () => {
 		const [embed] = buildPeriodRecapEmbeds([{ ...recap, entries: [recap.entries[1]] }], { kind: 'year', year: 2026 }, 'fr');
 		expect(embed.data.fields?.[0].value).not.toContain('📅');
+	});
+
+	it('shows no LP for an inhouse', () => {
+		const [embed] = buildPeriodRecapEmbeds([{ ...recap, queueType: GameQueueType.INHOUSE }], NOVEMBER, 'fr');
+		expect(embed.data.title).toBe('🏠 Récap mensuel Inhouse — Novembre 2026');
+		expect(embed.data.fields?.map(field => field.name)).toEqual(['🥇 Alice#EUW', '🥈 Bob#EUW']);
 	});
 
 	it('uses the TFT stats and resolves trait names', () => {

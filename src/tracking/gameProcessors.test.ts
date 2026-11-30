@@ -69,8 +69,8 @@ describe('processGameType (League)', () => {
 		vi.setSystemTime(NOW);
 		vi.clearAllMocks();
 		applyMigrations(openDatabase(':memory:'));
-		upsertServer({ id: 'flex-on', channelId: 'c1', flexToggle: true, tftToggle: false, lang: 'fr' });
-		upsertServer({ id: 'flex-off', channelId: 'c2', flexToggle: false, tftToggle: false, lang: 'en' });
+		upsertServer({ id: 'flex-on', channelId: 'c1', flexToggle: true, tftToggle: false, inhouseToggle: true, lang: 'fr' });
+		upsertServer({ id: 'flex-off', channelId: 'c2', flexToggle: false, tftToggle: false, inhouseToggle: false, lang: 'en' });
 		const ranks = new Map([[SOLO, { tier: 'GOLD', rank: 'II', leaguePoints: 40 }], [FLEX, { tier: 'GOLD', rank: 'II', leaguePoints: 10 }]]);
 		const newAccount = { puuid: 'p1', tftPuuid: 'tft-p1', region: 'EUW', gameName: 'Player', tagLine: 'EUW', lastLeagueMatchId: 'EUW1_1', lastTftMatchId: null };
 		accountId = subscribe('flex-on', newAccount, ranks).account.id;
@@ -133,6 +133,18 @@ describe('processGameType (League)', () => {
 		expect(getQueueRank(accountId, SOLO)).toMatchObject({ dayWins: 1, dayLosses: 1, currentLP: 55 });
 		expect(findAccountByPuuid('p1')?.lastLeagueMatchId).toBe('EUW1_4');
 		expect(announcedOn()).toHaveLength(2);
+	});
+
+	it('saves an inhouse without asking Riot for a rank, announced only where inhouses are on', async () => {
+		mockRiot(['EUW1_2', 'EUW1_1'], [game('EUW1_2', { queueType: GameQueueType.INHOUSE, win: false })], [rankEntry(SOLO, 40)]);
+
+		await processGameType(leagueGameProcessor, tracked(), false);
+
+		expect(riot.getPlayerRankInfo).not.toHaveBeenCalled();
+		expect(queryAll('SELECT matchId, queueType, lpGain FROM league_games')).toEqual([{ matchId: 'EUW1_2', queueType: GameQueueType.INHOUSE, lpGain: null }]);
+		expect(getQueueRank(accountId, GameQueueType.INHOUSE)).toMatchObject({ dayWins: 0, dayLosses: 1, currentTier: null });
+		expect(announcedOn()).toEqual(['flex-on']);
+		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: null, lpChange: null });
 	});
 
 	it('stays silent on the first run', async () => {

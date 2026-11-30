@@ -6,7 +6,7 @@ import type { Account, QueueRank, RankValue } from '../database/types';
 import { getChampionNameResolver, getTraitNameResolver, type NameResolver } from '../riot/ddragon';
 import { type GameTranslations, getTranslations } from '../translation/translation';
 import { packEmbeds, paginateFields, embedLength, type EmbedField } from './embedPages';
-import { GameQueueType, TFT_QUEUES } from './GameQueueType';
+import { GameQueueType, isUnrankedQueue, TFT_QUEUES } from './GameQueueType';
 import { clampFieldValue, formatPlayTime, formatRankLine, formatRankProgression, formatSignedLP, lpTrendEmoji, medalOf, QUEUE_COLORS, riotIdOf } from './messageFormat';
 import type { CountedEntry, LeagueRecapStats, RecapGame, RecapLeagueGame, RecapPeriod, RecapTFTGame, TFTRecapStats } from './recapStats';
 import { calculateLPDifference, getAbsoluteLP } from './util';
@@ -78,7 +78,8 @@ const dayStartRankOf = (queue: QueueRank): RankValue | null =>
 		? { tier: queue.dayStartTier, rank: queue.dayStartRank, leaguePoints: queue.dayStartLP } : null;
 
 // Accounts that played the queue since the last reset and have a current
-// rank, best LP change first; unknown changes (placements) come last.
+// rank (unless the queue has none), best LP change first; unknown changes
+// (placements) come last. Without LP (inhouses): best win balance first.
 export const generateDailyPlayerRecaps = <TGame extends RecapGame & { queueType: string }>(
 	accounts: Account[],
 	queueRanks: QueueRank[],
@@ -88,15 +89,19 @@ export const generateDailyPlayerRecaps = <TGame extends RecapGame & { queueType:
 	return queueRanks.flatMap<DailyPlayerRecap>(queue => {
 		const account = accountsById.get(queue.accountId);
 		const current = currentRankOf(queue);
-		if (!account || queue.dayWins + queue.dayLosses === 0 || !current) return [];
+		const unranked = isUnrankedQueue(queue.queueType);
+		if (!account || queue.dayWins + queue.dayLosses === 0 || (!current && !unranked)) return [];
 		const start = dayStartRankOf(queue);
 		return [{
 			account,
 			queue,
-			lpChange: start ? calculateLPDifference(start.rank, current.rank, start.tier, current.tier, start.leaguePoints, current.leaguePoints) : null,
+			lpChange: start && current ? calculateLPDifference(start.rank, current.rank, start.tier, current.tier, start.leaguePoints, current.leaguePoints) : null,
 			games: (gamesByAccount.get(account.id) ?? []).filter(game => game.queueType === queue.queueType),
 		}];
-	}).sort((a, b) => (b.lpChange ?? -Infinity) - (a.lpChange ?? -Infinity) || 0);
+	}).sort((a, b) =>
+		(b.lpChange ?? -Infinity) - (a.lpChange ?? -Infinity)
+		|| (b.queue.dayWins - b.queue.dayLosses) - (a.queue.dayWins - a.queue.dayLosses)
+		|| b.queue.dayWins - a.queue.dayWins);
 };
 
 // "🏆 Joueur du jour — **X** (+64 LP)" and its opposite, when there is
@@ -118,7 +123,8 @@ const dailyHighlights = (t: GameTranslations, players: DailyPlayerRecap[]): stri
 
 const dailyPlayerField = (t: GameTranslations, player: DailyPlayerRecap, index: number, tft: boolean, names: RecapNames): EmbedField => {
 	const { dayWins, dayLosses } = player.queue;
-	const lp = player.lpChange === null ? t.recap.placements : `${lpTrendEmoji(player.lpChange)} ${formatSignedLP(t, player.lpChange)}`;
+	const unranked = isUnrankedQueue(player.queue.queueType);
+	const lp = unranked ? null : player.lpChange === null ? t.recap.placements : `${lpTrendEmoji(player.lpChange)} ${formatSignedLP(t, player.lpChange)}`;
 	const timePlayed = player.games.reduce((total, game) => total + game.gameDurationSeconds, 0);
 
 	const lines = [
@@ -136,7 +142,7 @@ const dailyPlayerField = (t: GameTranslations, player: DailyPlayerRecap, index: 
 		}
 	}
 	return {
-		name: `${medalOf(index)} ${riotIdOf(player.account)} · ${lp}`,
+		name: `${medalOf(index)} ${riotIdOf(player.account)}${lp ? ` · ${lp}` : ''}`,
 		value: clampFieldValue(lines.filter(line => line !== null).join('\n')),
 		inline: false,
 	};
@@ -168,7 +174,7 @@ export interface PlayerRecapStats<TStats> {
 	stats: TStats;
 }
 
-// Entries are sorted by LP gain, best first. `favorite`: the server's most
+// Entries are sorted by LP gain, best first (most wins for an unranked queue). `favorite`: the server's most
 // played champion / trait of the queue over the period.
 export type PeriodQueueRecap =
 	| { kind: 'league'; queueType: GameQueueType; entries: PlayerRecapStats<LeagueRecapStats>[]; favorite?: CountedEntry }
@@ -256,7 +262,9 @@ const periodPlayerField = (t: GameTranslations, recap: PeriodQueueRecap, index: 
 	}
 
 	return {
-		name: `${medalOf(index)} ${riotIdOf(player)} · ${lpTrendEmoji(stats.totalLPGain)} ${formatSignedLP(t, stats.totalLPGain)}`,
+		name: isUnrankedQueue(recap.queueType)
+			? `${medalOf(index)} ${riotIdOf(player)}`
+			: `${medalOf(index)} ${riotIdOf(player)} · ${lpTrendEmoji(stats.totalLPGain)} ${formatSignedLP(t, stats.totalLPGain)}`,
 		value: clampFieldValue(lines.filter(line => line !== null).join('\n')),
 		inline: false,
 	};

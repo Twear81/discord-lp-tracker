@@ -2,7 +2,7 @@
 
 ## Vue d'ensemble
 
-Bot Discord qui suit l'historique de parties **League of Legends** et **Teamfight Tactics** pour plusieurs joueurs sur plusieurs serveurs Discord. Il envoie un message à chaque fin de partie, un récap quotidien chaque matin, un récap mensuel automatique et un récap annuel le 1er janvier. Supporte SoloQ, Flex, Clash, Ranked 5v5, TFT et TFT Double.
+Bot Discord qui suit l'historique de parties **League of Legends** et **Teamfight Tactics** pour plusieurs joueurs sur plusieurs serveurs Discord. Il envoie un message à chaque fin de partie, un récap quotidien chaque matin, un récap mensuel automatique et un récap annuel le 1er janvier. Supporte SoloQ, Flex, Clash, Ranked 5v5, TFT, TFT Double et les **Inhouses** (parties personnalisées à code de tournoi, ex. DPM).
 
 ## Tech Stack
 
@@ -72,6 +72,7 @@ src/
 │   ├── yearlyRecap.ts    # /yearlyrecap
 │   ├── flexToggle.ts     # /flextoggle
 │   ├── tftToggle.ts      # /tfttoggle
+│   ├── inhouseToggle.ts  # /inhousetoggle
 │   ├── language.ts       # /language
 │   ├── help.ts           # /help
 │   └── index.ts          # Agrégat exporté sous le nom `commands`
@@ -110,7 +111,7 @@ src/
 │   ├── purge.ts          # purgeOldGames (cleanup > 24 mois)
 │   ├── util.ts           # isTimestampInRecapRange et autres helpers
 │   ├── rank.ts           # Tri par rang + parseRankEntries (entrées League-V4 / TFT-League → RankValue)
-│   └── GameQueueType.ts  # enum GameQueueType + LEAGUE_QUEUES / TFT_QUEUES + isQueueEnabledOnServer (toggles Flex/TFT)
+│   └── GameQueueType.ts  # enum GameQueueType + LEAGUE_QUEUES (classées) / ALL_LEAGUE_QUEUES (+ INHOUSE) / TFT_QUEUES + isUnrankedQueue + isQueueEnabledOnServer (toggles Flex/TFT/Inhouse)
 ├── translation/
 │   └── translation.ts    # getTranslations(lang) → GameTranslations (FR + EN)
 ├── logger/
@@ -126,7 +127,7 @@ Fichiers à la racine (tous gitignorés, créés au runtime) : `tft-tactician.js
 
 - **SQLite** via `node:sqlite` (synchrone), fichier `database.sqlite` à la racine. Mode **WAL**, `foreign_keys = ON`, `busy_timeout = 5000` (`db.ts`). `closeDatabase()` fait un checkpoint : à l'arrêt, `database.sqlite` seul est une sauvegarde complète.
 - **Modèle** (`schema.ts`) :
-  - `servers` — un par serveur Discord (`id` = guild id, `channelId`, `flexToggle`, `tftToggle`, `lang`).
+  - `servers` — un par serveur Discord (`id` = guild id, `channelId`, `flexToggle`, `tftToggle`, `inhouseToggle` (migration 2, 0 par défaut), `lang`).
   - `accounts` — un par **compte Riot**, quel que soit le nombre de serveurs qui le suivent (`puuid` et `tftPuuid` uniques, `region`, `gameName`, `tagLine`, `lastLeagueMatchId`, `lastTftMatchId`).
   - `subscriptions` — relation N–N serveur ↔ compte. Un compte sans abonnement est supprimé (`deleteOrphanAccounts`) avec ses rangs et ses parties.
   - `queue_ranks` — une ligne par (compte, queue), **créée à la première écriture** (UPSERT) ; lire une queue jamais jouée renvoie une ligne vide (`emptyQueueRank`). `current*` / `old*` = rang après / avant la dernière partie traitée ; `dayWins` / `dayLosses` / `dayStart*` / `dayStartAt` = récap quotidien.
@@ -206,12 +207,13 @@ Les étapes 3 et 4 tournent dans `runExclusive`.
 | `/yearlyrecap`  | Génère manuellement un récap annuel (`year`, l'année en cours = depuis le 1er janvier) | `commands/yearlyRecap.ts` |
 | `/flextoggle`   | Toggle tracking Flex pour le serveur                                 | `commands/flexToggle.ts` |
 | `/tfttoggle`    | Toggle tracking TFT pour le serveur                                  | `commands/tftToggle.ts` |
+| `/inhousetoggle` | Toggle tracking Inhouse pour le serveur (désactivé par défaut ; `/init` a aussi une option `inhousetoggle` facultative qui garde la valeur actuelle si omise) | `commands/inhouseToggle.ts` |
 | `/language`     | Change la langue du serveur (FR/EN)                                  | `commands/language.ts` |
 | `/help`         | Affiche le guide d'utilisation (langue du serveur, `en` avant `/init`) | `commands/help.ts`   |
 
 Toutes les commandes sont déployées **globalement** (`Routes.applicationCommands`), pas par-guild.
 
-Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContextType.Guild)`, pas de MP). `/init`, `/deleteplayer`, `/flextoggle`, `/tfttoggle`, `/language`, `/monthlyrecap` et `/yearlyrecap` exigent par défaut la permission **Gérer le serveur** (`setDefaultMemberPermissions(ManageGuild)`) — les admins peuvent l'ajuster dans Paramètres du serveur → Intégrations. Le client ne demande que l'intent `Guilds` (le bot ne lit aucun message).
+Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContextType.Guild)`, pas de MP). `/init`, `/deleteplayer`, `/flextoggle`, `/tfttoggle`, `/inhousetoggle`, `/language`, `/monthlyrecap` et `/yearlyrecap` exigent par défaut la permission **Gérer le serveur** (`setDefaultMemberPermissions(ManageGuild)`) — les admins peuvent l'ajuster dans Paramètres du serveur → Intégrations. Le client ne demande que l'intent `Guilds` (le bot ne lit aucun message).
 
 ## i18n
 
@@ -239,7 +241,7 @@ Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContex
 - **Réponses éphémères** (`MessageFlags.Ephemeral`) sur les erreurs d'interaction et l'embed `/help`.
 - **Channel de sortie** = `servers.channelId`, récupéré via `fetchOutputChannel` — c'est là que partent les embeds de fin de partie, récap quotidien et récaps mensuel/annuel.
 - **GuildDelete** → nettoyage complet (players + server). Pas besoin de gérer manuellement.
-- **Toggles par serveur**: `servers.flexToggle` contrôle l'affichage Flex, `servers.tftToggle` TFT et TFT Double (`isQueueEnabledOnServer`). SoloQ, Clash et Ranked 5v5 toujours actifs.
+- **Toggles par serveur**: `servers.flexToggle` contrôle l'affichage Flex, `servers.tftToggle` TFT et TFT Double, `servers.inhouseToggle` les Inhouses (`isQueueEnabledOnServer`). SoloQ, Clash et Ranked 5v5 toujours actifs.
 - **Pas de `console.log`** dans le code applicatif — toujours `logger.info/warn/error`.
 - **ESLint flat config** présent (`eslint.config.mjs`) avec `typescript-eslint` recommended, `eqeqeq` (null ignoré) et `no-floating-promises` — script `npm run lint` (`eslint src`). Tests unitaires: **vitest** (`npm test`), fichiers `*.test.ts` à côté des modules.
 
@@ -262,6 +264,8 @@ Pour vérifier le runtime manuellement: `npm run dev` (hot-reload) ou `npm start
 Conteneur Node qui lance `npm install`, `npm run build` puis `npm start` dans le dossier du repo. Il **faut Node 24** dans l'instance AMP. Les fichiers runtime (`database.sqlite*`, sauvegardes, `logs/`, `tft-tactician.json`) vivent dans ce dossier. Plus aucune dépendance native : rien à compiler à l'installation.
 
 ## Gotchas
+
+- **Inhouses** (`GameQueueType.INHOUSE`, `queueId 3130`) : parties personnalisées créées avec un **code de tournoi** (DPM…), renvoyées par match-v5 comme les autres. Les parties personnalisées sans code ne le sont pas (invisibles). **Aucun rang** (`isUnrankedQueue`) : pas d'appel League-V4, `lpGain` NULL, pas de ligne LP/rang dans les messages, tri des récaps par victoires, absentes de `/leaderboard`. Toujours sauvegardées (comme la Flex), affichées seulement là où `inhouseToggle` est actif. Impossible de distinguer DPM d'un autre organisateur à code de tournoi, et le classement inhouse de DPM n'est pas accessible (site fermé aux accès automatisés, pas d'API).
 
 - **SoloQ, Clash et Ranked 5v5 toujours actifs**, indépendamment des toggles serveur. Flex est contrôlé par `servers.flexToggle`, TFT et TFT Double par `servers.tftToggle` (affichage uniquement — les parties sont toujours sauvegardées, sauf TFT quand aucun serveur abonné ne l'affiche).
 - **`removeNodeProtocol: false`** dans `tsup.config.ts` : par défaut tsup retire le préfixe `node:` et le bundle ferait `require("sqlite")`, qui n'existe pas (`node:sqlite` n'existe que préfixé). Ne pas retirer.
