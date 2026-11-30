@@ -54,6 +54,15 @@ describe('generateDailyPlayerRecaps', () => {
 		expect(recaps[1].games).toHaveLength(1);
 	});
 
+	it('lists players in placements after everyone else, losers included', () => {
+		const recaps = generateDailyPlayerRecaps([alice, bob, carol], [
+			queueRank(1, { dayStartTier: null, dayStartRank: null, dayStartLP: null }),
+			queueRank(2, { currentLP: 20 }),
+			queueRank(3, { currentLP: 70 }),
+		], new Map());
+		expect(recaps.map(recap => recap.account.gameName)).toEqual(['Carol', 'Bob', 'Alice']);
+	});
+
 	it('does not invent an LP change without a start-of-day rank', () => {
 		const [recap] = generateDailyPlayerRecaps([alice], [queueRank(1, { dayStartTier: null, dayStartRank: null, dayStartLP: null })], new Map());
 		expect(recap.lpChange).toBeNull();
@@ -148,6 +157,11 @@ describe('buildPeriodRecapEmbeds', () => {
 		expect(embed.data.title).toBe('🎆 SoloQ yearly recap — 2026');
 		expect(embed.data.description).toBeUndefined();
 		expect(embed.data.fields?.[0].value.split('\n').at(-1)).toBe('📅 Best month — November (+50 LP)');
+	});
+
+	it('hides a best month that lost LP', () => {
+		const [embed] = buildPeriodRecapEmbeds([{ ...recap, entries: [recap.entries[1]] }], { kind: 'year', year: 2026 }, 'fr');
+		expect(embed.data.fields?.[0].value).not.toContain('📅');
 	});
 
 	it('uses the TFT stats and resolves trait names', () => {

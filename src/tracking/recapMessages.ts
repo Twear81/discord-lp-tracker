@@ -78,7 +78,7 @@ const dayStartRankOf = (queue: QueueRank): RankValue | null =>
 		? { tier: queue.dayStartTier, rank: queue.dayStartRank, leaguePoints: queue.dayStartLP } : null;
 
 // Accounts that played the queue since the last reset and have a current
-// rank, best LP change first (unknown changes count as 0).
+// rank, best LP change first; unknown changes (placements) come last.
 export const generateDailyPlayerRecaps = <TGame extends RecapGame & { queueType: string }>(
 	accounts: Account[],
 	queueRanks: QueueRank[],
@@ -96,7 +96,7 @@ export const generateDailyPlayerRecaps = <TGame extends RecapGame & { queueType:
 			lpChange: start ? calculateLPDifference(start.rank, current.rank, start.tier, current.tier, start.leaguePoints, current.leaguePoints) : null,
 			games: (gamesByAccount.get(account.id) ?? []).filter(game => game.queueType === queue.queueType),
 		}];
-	}).sort((a, b) => (b.lpChange ?? 0) - (a.lpChange ?? 0));
+	}).sort((a, b) => (b.lpChange ?? -Infinity) - (a.lpChange ?? -Infinity) || 0);
 };
 
 // "🏆 Joueur du jour — **X** (+64 LP)" and its opposite, when there is
@@ -250,7 +250,8 @@ const periodPlayerField = (t: GameTranslations, recap: PeriodQueueRecap, index: 
 
 	const streak = stats.longestWinStreak >= 2 ? t.recap.streak(stats.longestWinStreak) : null;
 	lines.push([streak, favorites].filter(part => part !== null).join(' · ') || null);
-	if (period.kind === 'year' && stats.bestMonth) {
+	// A "best month" that lost LP isn't one.
+	if (period.kind === 'year' && stats.bestMonth && stats.bestMonth.lpGain > 0) {
 		lines.push(`${t.recap.bestMonth} — ${t.monthNames[stats.bestMonth.month - 1]} (${formatSignedLP(t, stats.bestMonth.lpGain)})`);
 	}
 
