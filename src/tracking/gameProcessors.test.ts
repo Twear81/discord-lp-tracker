@@ -91,7 +91,7 @@ describe('processGameType (League)', () => {
 		expect(getQueueRank(accountId, SOLO)).toMatchObject({ currentLP: 62, oldLP: 40, dayWins: 1, dayLosses: 0 });
 		expect(queryAll('SELECT matchId, lpGain FROM league_games')).toEqual([{ matchId: 'EUW1_2', lpGain: 22 }]);
 		expect(announcedOn().sort()).toEqual(['flex-off', 'flex-on']);
-		expect(vi.mocked(sendMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: 'II', tier: 'GOLD', lpChange: 22, updatedLP: 62 });
+		expect(vi.mocked(sendMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: { tier: 'GOLD', rank: 'II', leaguePoints: 62 }, lpChange: 22 });
 		// Riot is asked once for the account, not once per server.
 		expect(riot.getRecentLeagueMatchIds).toHaveBeenCalledTimes(1);
 	});

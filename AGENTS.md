@@ -157,6 +157,8 @@ Tous les appels Riot doivent passer par `limitedRequest(() => api.method(...))`.
 
 **`tft-tactician.json`** — cache local des tacticiens TFT (gitignoré), créé au premier démarrage puis MAJ quotidienne depuis DDragon (`https://ddragon.leagueoflegends.com/cdn/<version>/data/en_US/tft-tactician.json`) par `updateTacticianFile()` (`riot/tactician.ts`, timeout 30 s), chemin dans `TACTICIAN_FILE_PATH`.
 
+**Noms de champions** — `getChampionInfo` (`riot/ddragon.ts`) charge `champion.json` de DDragon (fr_FR / en_US, cache par patch) pour afficher le nom localisé (« Wukong », pas `MonkeyKing`) et l'image. Purement cosmétique : si DDragon ne répond pas, la notification part avec le `championName` du match.
+
 ## Tracking & Cron Jobs
 
 Tous déclarés dans `src/index.ts` (`scheduleJobs`, au `Events.ClientReady`) et enveloppés dans `runJob` (log + jamais de throw) :
@@ -229,6 +231,7 @@ Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContex
 - **Une commande = un fichier** exportant `data` (`SlashCommandBuilder`) et `execute(interaction)`, puis agrégé dans `commands/index.ts` sous la map `commands`.
 - **Accès base** : uniquement via les modules `src/database/*` (pas de SQL ailleurs). Ils sont **synchrones** : pas d'`await` devant.
 - **Erreurs typées** via `AppError` + `ErrorTypes` (`src/error/error.ts`). On attrape généralement dans la couche appelante et on log via `logger.error(...)`. Côté slash commands, le `catch` délègue à `replyCommandError(interaction, error, fallback, knownErrors)` (`commands/commandError.ts`) qui mappe les `AppError` connues (dont `SERVER_NOT_INITIALIZE`) et répond quel que soit l'état de l'interaction (fresh / deferred / replied).
+- **Messages de fin de partie** : `buildLeagueGameResultMessage` / `buildTFTGameResultMessage` (`tracking/sendMessage.ts`) sont purs (testés) et renvoient une ligne `content` (aperçu des notifications) + l'embed ; les `send*GameResultMessage` ne font que récupérer les assets DDragon et envoyer, avec `allowedMentions: { parse: [] }`. `GameResult.rank` / `lpChange` valent `null` quand inconnus (placements) : jamais de « +0 LP » inventé. Les messages custom (`riot/customMessages.ts`) ferment l'embed dans un dernier champ, une citation par ligne ; les règles sont **listées par priorité** et seules les `MAX_CUSTOM_MESSAGES` (3) premières qui matchent sont gardées — placer une nouvelle règle à son rang d'importance.
 - **Réponses éphémères** (`MessageFlags.Ephemeral`) sur les erreurs d'interaction et l'embed `/help`.
 - **Channel de sortie** = `servers.channelId`, récupéré via `fetchOutputChannel` — c'est là que partent les embeds de fin de partie, récap quotidien et récaps mensuel/annuel.
 - **GuildDelete** → nettoyage complet (players + server). Pas besoin de gérer manuellement.

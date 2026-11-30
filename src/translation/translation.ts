@@ -1,7 +1,7 @@
 import { GameQueueType } from "../tracking/GameQueueType";
 
 // Emoji par tier, partagé par les implémentations fr/en de leaderboard.playerLine.
-const rankEmojis: Record<string, string> = {
+export const rankEmojis: Record<string, string> = {
     "IRON": "⬛",
     "BRONZE": "🟫",
     "SILVER": "⬜",
@@ -12,6 +12,14 @@ const rankEmojis: Record<string, string> = {
     "MASTER": "🟣",
     "GRANDMASTER": "🔴",
     "CHALLENGER": "👑"
+};
+
+const ordinalSuffixEn = (n: number): string => {
+    const j = n % 10, k = n % 100;
+    if (j === 1 && k !== 11) return "st";
+    if (j === 2 && k !== 12) return "nd";
+    if (j === 3 && k !== 13) return "rd";
+    return "th";
 };
 
 export interface LeaderboardTranslations {
@@ -68,8 +76,10 @@ export interface HelpTranslations {
 
 export interface GameTranslations {
     // Commun
-    title: string;
-    lpChange: (lp: number) => string;
+    tierNames: Record<string, string>;
+    queueNames: Record<GameQueueType, string>;
+    // Ligne texte au-dessus de l'embed de fin de partie (aperçu des notifications).
+    gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) => string;
     recapTitles: Record<GameQueueType, string>;
     monthlyRecapTitles: Record<GameQueueType, string>;
     yearlyRecapTitles: Record<GameQueueType, string>;
@@ -93,20 +103,13 @@ export interface GameTranslations {
     visionPerMin: string;
     teamRank: string;
     avgTeamRank: string;
-    queue: string;
-    queueTypeSolo: string;
-    queueTypeFlex: string;
-    queueTypeClash: string;
-    queueType5v5: string;
 
     // Teamfight Tactics (TFT)
-    placement: string;
+    placementLabel: (placement: number) => string;
     level: string;
     round: string;
     eliminated: string;
     mainTraits: string;
-    queueTypeTFT: string;
-    queueTypeTFTDouble: string;
     goldLeft: string;
     avgPlacement: string;
 
@@ -134,8 +137,20 @@ export interface GameTranslations {
 const allTranslations = {
     fr: {
         // Commun
-        title: "[📜 Résultat de partie ⚔️]",
-        lpChange: (lp: number) => lp >= 0 ? "Gain de" : "Perte de",
+        tierNames: {
+            IRON: "Fer", BRONZE: "Bronze", SILVER: "Argent", GOLD: "Or", PLATINUM: "Platine",
+            EMERALD: "Émeraude", DIAMOND: "Diamant", MASTER: "Maître", GRANDMASTER: "Grand Maître", CHALLENGER: "Challenger",
+        },
+        queueNames: {
+            [GameQueueType.RANKED_SOLO_5x5]: "Solo/Duo",
+            [GameQueueType.RANKED_FLEX_SR]: "Flex",
+            [GameQueueType.RANKED_CLASH]: "Clash",
+            [GameQueueType.RANKED_5v5]: "Classé 5v5",
+            [GameQueueType.RANKED_TFT]: "TFT Classé",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "TFT Double Classé",
+        },
+        gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
+            `**${riotId}** — ${outcome} en ${queue}${lp ? ` (${lp})` : ""}`,
         recapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "[📈 Résumé Quotidien SoloQ]",
             [GameQueueType.RANKED_FLEX_SR]: "[📊 Résumé Quotidien Flex]",
@@ -180,20 +195,13 @@ const allTranslations = {
         visionPerMin: "👁️ Vision/m",
         teamRank: "🤝 Rang d'équipe",
         avgTeamRank: "🤝 Rang d'équipe moyen",
-        queue: "🗺️ Queue",
-        queueTypeSolo: "Solo/Duo",
-        queueTypeFlex: "Flex",
-        queueTypeClash: "Clash",
-        queueType5v5: "Classé 5v5",
 
         // TFT (avec les emojis)
-        placement: "🏆 Placement",
+        placementLabel: (placement: number) => `${placement}${placement === 1 ? "re" : "e"} place`,
         level: "🌟 Niveau",
         round: "⏳ Round",
         eliminated: "💀 Joueurs Éliminés",
         mainTraits: "✨ Traits Principaux",
-        queueTypeTFT: "TFT Classé",
-        queueTypeTFTDouble: "TFT Double Classé",
         goldLeft: "💰 Or Restant",
         avgPlacement: "🏆 Placement moyen",
 
@@ -301,8 +309,20 @@ const allTranslations = {
 
     en: {
         // Common
-        title: "[📜 Match Result ⚔️]",
-        lpChange: (lp: number) => lp >= 0 ? "Gained" : "Lost",
+        tierNames: {
+            IRON: "Iron", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold", PLATINUM: "Platinum",
+            EMERALD: "Emerald", DIAMOND: "Diamond", MASTER: "Master", GRANDMASTER: "Grandmaster", CHALLENGER: "Challenger",
+        },
+        queueNames: {
+            [GameQueueType.RANKED_SOLO_5x5]: "Solo/Duo",
+            [GameQueueType.RANKED_FLEX_SR]: "Flex",
+            [GameQueueType.RANKED_CLASH]: "Clash",
+            [GameQueueType.RANKED_5v5]: "Ranked 5v5",
+            [GameQueueType.RANKED_TFT]: "Ranked TFT",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "Ranked TFT Double Up",
+        },
+        gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
+            `**${riotId}** — ${outcome} in ${queue}${lp ? ` (${lp})` : ""}`,
         recapTitles: {
             [GameQueueType.RANKED_SOLO_5x5]: "[📈 SoloQ Daily Recap]",
             [GameQueueType.RANKED_FLEX_SR]: "[📊 Flex Daily Recap]",
@@ -347,20 +367,13 @@ const allTranslations = {
         visionPerMin: "👁️ Vision/m",
         teamRank: "🤝 Team Rank",
         avgTeamRank: "🤝 Avg Team Rank",
-        queue: "🗺️ Queue",
-        queueTypeSolo: "Solo/Duo",
-        queueTypeFlex: "Flex",
-        queueTypeClash: "Clash",
-        queueType5v5: "Ranked 5v5",
 
         // TFT (with emojis)
-        placement: "🏆 Placement",
+        placementLabel: (placement: number) => `${placement}${ordinalSuffixEn(placement)} place`,
         level: "🌟 Level",
         round: "⏳ Round",
         eliminated: "💀 Players Eliminated",
         mainTraits: "✨ Main Traits",
-        queueTypeTFT: "TFT Ranked",
-        queueTypeTFTDouble: "TFT Double Ranked",
         goldLeft: "💰 Gold Left",
         avgPlacement: "🏆 Avg Placement",
 

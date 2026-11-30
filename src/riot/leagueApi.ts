@@ -86,6 +86,7 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			throw new AppError(ErrorTypes.GAMEDETAIL_NOT_FOUND, `No participant found for player:${puuid} in game:${gameID}`);
 		}
 
+		const teamRankPosition = getTeamRankPosition(participants, gameDuration, puuid);
 		const result: PlayerLeagueGameInfo = {
 			matchId: gameID,
 			gameDurationSeconds: gameDuration,
@@ -94,7 +95,7 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			visionScore: participant.visionScore,
 			pings: getTotalPings(participant),
 			scoreRating: computePlayerScore(participant, participants, gameDuration),
-			teamRankPosition: getTeamRankPosition(participants, gameDuration, puuid),
+			teamRankPosition,
 			participantNumber: participants.findIndex((p: V5ParticipantDto) => p.puuid === puuid) + 1,
 			gameEndTimestamp,
 			assists: participant.assists,
@@ -104,7 +105,7 @@ export async function getLeagueGameDetailForCurrentPlayer(puuid: string, gameID:
 			championName: participant.championName,
 			win: participant.win,
 			queueType,
-			customMessage: generateLeagueCustomMessage(participant, participants, gameEndTimestamp, gameDuration)
+			customMessage: generateLeagueCustomMessage(participant, teamRankPosition, gameEndTimestamp)
 		};
 
 		return result;

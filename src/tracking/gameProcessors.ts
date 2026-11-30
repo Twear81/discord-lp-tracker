@@ -3,7 +3,7 @@ import { type GameKind, setLastMatchId } from '../database/accounts';
 import { transaction } from '../database/db';
 import { saveLeagueGame, saveTFTGame } from '../database/games';
 import { applyNewRank, getQueueRank, recordDailyResult } from '../database/ranks';
-import type { Account, ServerInfo } from '../database/types';
+import type { Account, RankValue, ServerInfo } from '../database/types';
 import { AppError, ErrorTypes } from '../error/error';
 import logger from '../logger/logger';
 import { getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeagueMatchIds, getRecentTFTMatchIds, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, type PlayerLeagueGameInfo, type PlayerTFTGameInfo } from '../riot';
@@ -28,11 +28,12 @@ export interface TrackedAccount {
 	servers: ServerInfo[];
 }
 
+// What the notification shows about the rank: `rank` is null when Riot has
+// no rank for the queue (placements), `lpChange` when the gain is unknown
+// (placements, or the first ranked game after them).
 export interface GameResult {
-	rank: string;
-	tier: string;
-	lpChange: number;
-	updatedLP: number;
+	rank: RankValue | null;
+	lpChange: number | null;
 }
 
 type ResultSender<TGame> = (channel: SendableChannels, account: Account, game: TGame, result: GameResult, matchId: string, lang: string) => Promise<void>;
@@ -188,7 +189,7 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 	}
 
 	// Counters, rank, saved game and last match id move together.
-	const { after, lpGain } = transaction(() => {
+	const { lpGain } = transaction(() => {
 		if (isTimestampInRecapRange(game.gameEndTimestamp)) {
 			recordDailyResult(account.id, game.queueType, game.win);
 		}
@@ -201,7 +202,7 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 		const lpGain = newRank ? getLPGainFromSnapshot(after) : null;
 		processor.saveGame(account.id, matchId, game, after, lpGain);
 		setLastMatchId(account.id, processor.kind, matchId);
-		return { after, lpGain };
+		return { lpGain };
 	});
 	logger.info(`${tag} Saved match ${matchId} of ${nameOf(account)} (LP ${lpGain ?? 'unknown'}).`);
 
@@ -216,12 +217,7 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 		return true;
 	}
 
-	const result: GameResult = {
-		rank: after.currentRank ?? '',
-		tier: after.currentTier ?? 'Unranked',
-		lpChange: lpGain ?? 0,
-		updatedLP: after.currentLP ?? 0,
-	};
+	const result: GameResult = { rank: newRank ?? null, lpChange: lpGain };
 	for (const server of tracked.servers.filter(server => isQueueEnabledOnServer(server, game.queueType))) {
 		// One server's failure (channel deleted, missing permission) must
 		// not cost the others their notification.

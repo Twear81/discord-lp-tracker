@@ -1,15 +1,15 @@
 import { type ColorResolvable, EmbedBuilder, type SendableChannels } from 'discord.js';
-import { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
+import type { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
 import { GameQueueType } from './GameQueueType';
-import type { Account, QueueRank } from '../database/types';
+import type { Account, QueueRank, RankValue } from '../database/types';
 import type { GameResult } from './gameProcessors';
 import { getTeamRankLabelFromPosition } from '../riot/matchStats';
-import { calculateLPDifference, getDisplayRank, getDurationString } from './util';
+import { calculateLPDifference, getDisplayRank, getDurationString, isKnownTier } from './util';
 import logger from '../logger/logger';
-import { GameTranslations, getTranslations } from '../translation/translation';
+import { GameTranslations, getTranslations, rankEmojis } from '../translation/translation';
 import type { PlayerRecapStats } from './periodRecap';
 import { CommonRecapStats, CountedEntry, LeagueRecapStats, RecapPeriod, TFTRecapStats } from './recapStats';
-import { getLatestDDragonVersion } from '../riot/ddragon';
+import { getChampionIconUrl, getChampionInfo } from '../riot/ddragon';
 import { EmbedField, paginateFields } from './embedPages';
 
 // One accent color per queue type, shared by the daily/monthly recaps and /leaderboard.
@@ -39,123 +39,134 @@ const sendPagedFieldEmbeds = async (channel: SendableChannels, makeHeader: () =>
 	}
 };
 
-/**
- * Template unique pour les messages de fin de partie League of Legends.
- * Utilisé pour toutes les queues LoL classées : SoloQ, Flex, Clash, Ranked 5v5.
- */
-export const sendLeagueGameResultMessage = async (channel: SendableChannels, account: Account, gameInfo: PlayerLeagueGameInfo, result: GameResult, gameIdWithRegion: string, lang: string): Promise<void> => {
+// Shared by the League and TFT result messages.
+const RESULT_COLORS = {
+	win: '#2ECC71',
+	loss: '#E74C3C',
+	tftFirst: '#FFD700',
+	tftTop4: '#1DB954',
+} as const satisfies Record<string, ColorResolvable>;
+
+export interface GameResultMessage {
+	// Plain-text line: what mobile notifications and the channel list preview show.
+	content: string;
+	embed: EmbedBuilder;
+}
+
+// "🟨 Or II · 62 LP", in the server's language.
+export const formatRankLine = (t: GameTranslations, rank: RankValue | null): string => {
+	if (!rank || !isKnownTier(rank.tier)) return t.unranked;
+	const tier = rank.tier.toUpperCase();
+	return `${rankEmojis[tier]} ${t.tierNames[tier] ?? tier}${getDisplayRank(tier, rank.rank)} · ${rank.leaguePoints} ${t.league}`;
+};
+
+// "**+22 LP** · 🟨 Or II · 62 LP"
+const resultDescription = (t: GameTranslations, result: GameResult): string => {
+	const lp = result.lpChange === null ? null : `**${formatSignedLP(t, result.lpChange)}**`;
+	return [lp, formatRankLine(t, result.rank)].filter(part => part !== null).join(' · ');
+};
+
+// The custom messages close the embed, after the stats, one quoted line each:
+// at the top they would push the LP line and the stats down.
+const addCustomMessageField = (embed: EmbedBuilder, customMessage: string | undefined): void => {
+	if (!customMessage) return;
+	const quote = customMessage.split('\n').map(line => `> *${line}*`).join('\n');
+	embed.addFields({ name: '\u200b', value: clampFieldValue(quote) });
+};
+
+const riotIdOf = (account: Account): string => `${account.gameName}#${account.tagLine}`;
+// Riot ID as used in third-party profile URLs ("Name-Tag").
+const profileSlug = (account: Account): string => `${encodeURIComponent(account.gameName)}-${encodeURIComponent(account.tagLine)}`;
+// "EUW1_1234" -> "1234"
+const matchNumber = (matchId: string): string => matchId.slice(matchId.indexOf('_') + 1);
+
+const gameSummary = (t: GameTranslations, account: Account, outcome: string, queueType: GameQueueType, result: GameResult): string =>
+	t.gameSummary(riotIdOf(account), outcome, t.queueNames[queueType], result.lpChange === null ? null : formatSignedLP(t, result.lpChange));
+
+export interface LeagueMessageAssets {
+	// Display name in the server's language (falls back to Riot's championName).
+	championName: string;
+	thumbnailUrl: string | null;
+}
+
+export const buildLeagueGameResultMessage = (account: Account, game: PlayerLeagueGameInfo, result: GameResult, matchId: string, lang: string, assets: LeagueMessageAssets): GameResultMessage => {
 	const t = getTranslations(lang);
-	const { gameName, tagLine: tagline, region } = account;
-	const { rank, tier, lpChange, updatedLP } = result;
-	const { customMessage } = gameInfo;
-
-	const leagueQueueLabels: Record<GameQueueType, string> = {
-		[GameQueueType.RANKED_SOLO_5x5]: t.queueTypeSolo,
-		[GameQueueType.RANKED_FLEX_SR]: t.queueTypeFlex,
-		[GameQueueType.RANKED_CLASH]: t.queueTypeClash,
-		[GameQueueType.RANKED_5v5]: t.queueType5v5,
-		[GameQueueType.RANKED_TFT]: t.queueTypeTFT,
-		[GameQueueType.RANKED_TFT_DOUBLE_UP]: t.queueTypeTFTDouble,
-	};
-
-	const durationMinutes = gameInfo.gameDurationSeconds / 60;
-	const csPerMin = gameInfo.totalCS / durationMinutes;
-	const dmgPerMin = gameInfo.damage / durationMinutes;
-	const visionPerMin = gameInfo.visionScore / durationMinutes;
-
-	const displayRank = getDisplayRank(tier, rank);
-
-	const currentGameId = gameIdWithRegion.split("_")[1];
-	const matchUrl = `https://www.leagueofgraphs.com/match/${region.toLowerCase()}/${currentGameId}#participant${gameInfo.participantNumber}`;
-	const dpmUrl = `https://dpm.lol/${encodeURI(gameName)}-${tagline}`;
-
-	// The thumbnail is cosmetic: send the result even if DDragon is down.
-	const latestVersion = await getLatestDDragonVersion().catch((error: unknown) => {
-		logger.warn('⚠️ No DDragon version available, sending the result without a thumbnail.', error);
-		return null;
-	});
+	const minutes = game.gameDurationSeconds / 60;
+	const kdaRatio = (game.kills + game.assists) / Math.max(game.deaths, 1);
+	const teamRank = game.teamRankPosition !== null ? ` · ${getTeamRankLabelFromPosition(game.teamRankPosition, lang)}` : '';
+	const outcome = game.win ? t.win : t.loss;
 
 	const embed = new EmbedBuilder()
-		.setColor(gameInfo.win ? '#00FF00' : '#FF0000')
-		.setTitle(t.title)
-		.setURL(matchUrl)
-		.setAuthor({ name: `${gameName}#${tagline}`, url: dpmUrl })
-		.setThumbnail(latestVersion ? `https://ddragon.leagueoflegends.com/cdn/${latestVersion}/img/champion/${gameInfo.championName}.png` : null)
-		.setDescription(`**${t.lpChange(lpChange)} ${Math.abs(lpChange)} LP | Rank : ${tier}${displayRank} (${updatedLP} LP)**`)
+		.setColor(game.win ? RESULT_COLORS.win : RESULT_COLORS.loss)
+		.setAuthor({ name: riotIdOf(account), url: `https://dpm.lol/${profileSlug(account)}` })
+		.setTitle(`${game.win ? '✅' : '❌'} ${outcome} · ${assets.championName}`)
+		.setURL(`https://www.leagueofgraphs.com/match/${account.region.toLowerCase()}/${matchNumber(matchId)}#participant${game.participantNumber}`)
+		.setThumbnail(assets.thumbnailUrl)
+		.setDescription(resultDescription(t, result))
 		.addFields(
-			{ name: t.kda, value: `${gameInfo.kills}/${gameInfo.deaths}/${gameInfo.assists}`, inline: true },
-			{ name: t.time, value: getDurationString(gameInfo.gameDurationSeconds), inline: true },
-			{ name: t.score, value: `${gameInfo.scoreRating.toFixed(2)}`, inline: true },
-			{ name: t.csPerMin, value: csPerMin.toFixed(1), inline: true },
-			{ name: t.pings, value: `${gameInfo.pings}`, inline: true },
-			{ name: t.damage, value: `${(gameInfo.damage / 1000).toFixed(1)}K (${Math.round(dmgPerMin)}/min)`, inline: true },
-			{ name: t.visionPerMin, value: visionPerMin.toFixed(2), inline: true },
-			...(gameInfo.teamRankPosition != null ? [{ name: t.teamRank, value: getTeamRankLabelFromPosition(gameInfo.teamRankPosition, lang), inline: true }] : []),
-			{ name: t.queue, value: leagueQueueLabels[gameInfo.queueType] ?? t.queueTypeSolo, inline: true },
+			{ name: t.kda, value: `${game.kills}/${game.deaths}/${game.assists} (${kdaRatio.toFixed(2)})`, inline: true },
+			{ name: t.score, value: `${game.scoreRating.toFixed(2)}${teamRank}`, inline: true },
+			{ name: t.time, value: getDurationString(game.gameDurationSeconds), inline: true },
+			{ name: t.csPerMin, value: (game.totalCS / minutes).toFixed(1), inline: true },
+			{ name: t.damage, value: `${(game.damage / 1000).toFixed(1)}K (${Math.round(game.damage / minutes)}/min)`, inline: true },
+			{ name: t.visionPerMin, value: (game.visionScore / minutes).toFixed(2), inline: true },
 		)
-		.setTimestamp();
+		.setFooter({ text: t.queueNames[game.queueType] })
+		.setTimestamp(game.gameEndTimestamp);
+	addCustomMessageField(embed, game.customMessage);
 
-	if (customMessage) {
-		embed.addFields({ name: '\u200b', value: `*${customMessage}*` });
-	}
+	return { content: gameSummary(t, account, outcome, game.queueType, result), embed };
+};
 
-	await channel.send({ embeds: [embed] });
-}
-
-export const sendTFTGameResultMessage = async (channel: SendableChannels, account: Account, tftGameInfo: PlayerTFTGameInfo, result: GameResult, gameIdWithRegion: string, lang: string): Promise<void> => {
+export const buildTFTGameResultMessage = (account: Account, game: PlayerTFTGameInfo, result: GameResult, matchId: string, lang: string): GameResultMessage => {
 	const t = getTranslations(lang);
-	const { gameName, tagLine: tagline, region } = account;
-	const { rank, tier, lpChange, updatedLP } = result;
-	const { customMessage } = tftGameInfo;
-
-	const formattedDuration = getDurationString(tftGameInfo.gameDurationSeconds);
-	const displayRank = getDisplayRank(tier, rank);
-
-	const currentGameId = gameIdWithRegion.split("_")[1];
-	const matchUrl = `https://www.leagueofgraphs.com/tft/match/${region.toLowerCase()}/${currentGameId}`;
-	const lolChessUrl = `https://lolchess.gg/profile/${region.toLowerCase()}/${encodeURI(gameName)}-${tagline}`;
-
-	const tftColor = tftGameInfo.placement === 1 ? '#FFD700' :
-		tftGameInfo.placement <= 4 ? '#1DB954' : // Top 4
-			'#FF0000'; // Bottom 4
+	const placement = t.placementLabel(game.placement);
+	const color = game.placement === 1 ? RESULT_COLORS.tftFirst : game.placement <= 4 ? RESULT_COLORS.tftTop4 : RESULT_COLORS.loss;
 
 	const embed = new EmbedBuilder()
-		.setColor(tftColor)
-		.setTitle(t.title)
-		.setURL(matchUrl)
-		.setAuthor({ name: `${gameName}#${tagline}`, url: lolChessUrl })
-		.setThumbnail(tftGameInfo.littleLegendIconUrl || null)
-		.setDescription(`**${t.lpChange(lpChange)} ${Math.abs(lpChange)} LP | Rank : ${tier}${displayRank} (${updatedLP} LP)**`)
+		.setColor(color)
+		.setAuthor({ name: riotIdOf(account), url: `https://lolchess.gg/profile/${account.region.toLowerCase()}/${profileSlug(account)}` })
+		.setTitle(`${getPlacementBadge(game.placement)} ${placement}`)
+		.setURL(`https://www.leagueofgraphs.com/tft/match/${account.region.toLowerCase()}/${matchNumber(matchId)}`)
+		.setThumbnail(game.littleLegendIconUrl || null)
+		.setDescription(resultDescription(t, result))
 		.addFields(
-			{ name: t.placement, value: `${getPlacementBadge(tftGameInfo.placement)} ${tftGameInfo.placement}${getOrdinalSuffix(tftGameInfo.placement, lang)}`, inline: true },
-			{ name: t.level, value: `${tftGameInfo.level}`, inline: true },
-			{ name: t.round, value: `${tftGameInfo.roundEliminated}`, inline: true },
-			{ name: t.time, value: formattedDuration, inline: true },
-			{ name: t.eliminated, value: `${tftGameInfo.playersEliminated}`, inline: true },
-			{ name: t.goldLeft, value: `${tftGameInfo.goldLeft} 🪙`, inline: true },
-		);
+			{ name: t.level, value: `${game.level}`, inline: true },
+			{ name: t.round, value: game.roundEliminated, inline: true },
+			{ name: t.time, value: getDurationString(game.gameDurationSeconds), inline: true },
+			{ name: t.eliminated, value: `${game.playersEliminated}`, inline: true },
+			{ name: t.damage, value: `${game.totalDamageToPlayers}`, inline: true },
+			{ name: t.goldLeft, value: `${game.goldLeft} 🪙`, inline: true },
+		)
+		.setFooter({ text: t.queueNames[game.queueType] })
+		.setTimestamp(game.gameEndTimestamp);
 
-	if (tftGameInfo.mainTraits && tftGameInfo.mainTraits.length > 0) {
-		embed.addFields({
-			name: t.mainTraits,
-			value: `**${tftGameInfo.mainTraits.join(', ')}**`,
-			inline: true
-		});
+	if (game.mainTraits.length > 0) {
+		embed.addFields({ name: t.mainTraits, value: `**${game.mainTraits.join(', ')}**` });
 	}
+	addCustomMessageField(embed, game.customMessage);
 
-	embed.addFields(
-		{ name: t.damage, value: `${tftGameInfo.totalDamageToPlayers}`, inline: true },
-		{ name: t.queue, value: tftGameInfo.queueType === GameQueueType.RANKED_TFT_DOUBLE_UP ? t.queueTypeTFTDouble : t.queueTypeTFT, inline: true }
-	);
+	return { content: gameSummary(t, account, placement, game.queueType, result), embed };
+};
 
-	embed.setTimestamp();
+const sendGameResult = async (channel: SendableChannels, { content, embed }: GameResultMessage): Promise<void> => {
+	// Riot IDs are user input: never let them ping anyone.
+	await channel.send({ content, embeds: [embed], allowedMentions: { parse: [] } });
+};
 
-	if (customMessage) {
-		embed.addFields({ name: '\u200b', value: `*${customMessage}*` });
-	}
+export const sendLeagueGameResultMessage = async (channel: SendableChannels, account: Account, game: PlayerLeagueGameInfo, result: GameResult, matchId: string, lang: string): Promise<void> => {
+	// Cosmetic: without DDragon the message falls back to the match data.
+	const champion = await getChampionInfo(game.championId, lang);
+	const assets: LeagueMessageAssets = {
+		championName: champion?.name ?? game.championName,
+		thumbnailUrl: await getChampionIconUrl(champion?.id ?? game.championName),
+	};
+	await sendGameResult(channel, buildLeagueGameResultMessage(account, game, result, matchId, lang, assets));
+};
 
-	await channel.send({ embeds: [embed] });
-}
+export const sendTFTGameResultMessage = async (channel: SendableChannels, account: Account, game: PlayerTFTGameInfo, result: GameResult, matchId: string, lang: string): Promise<void> => {
+	await sendGameResult(channel, buildTFTGameResultMessage(account, game, result, matchId, lang));
+};
 
 export const sendRecapMessage = async (channel: SendableChannels, playerRecapInfos: PlayerRecapInfo[], queueType: GameQueueType, lang: string): Promise<void> => {
 	if (playerRecapInfos.length === 0) {
@@ -224,18 +235,6 @@ export const generatePlayerRecapInfo = (accounts: Account[], queueRanks: QueueRa
 			lpChange: hasStartOfDayRank ? calculateLPDifference(dayStartRank, currentRank, dayStartTier, currentTier, dayStartLP, currentLP) : 0,
 		}];
 	}).sort((a, b) => b.lpChange - a.lpChange);
-};
-
-const getOrdinalSuffix = (placement: number, lang: string): string => {
-	if (lang === "fr") {
-		return placement === 1 ? "er" : "e";
-	} else {
-		const j = placement % 10, k = placement % 100;
-		if (j === 1 && k !== 11) return "st";
-		if (j === 2 && k !== 12) return "nd";
-		if (j === 3 && k !== 13) return "rd";
-		return "th";
-	}
 };
 
 const getPlacementBadge = (place: number): string => {
