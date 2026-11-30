@@ -7,7 +7,51 @@ export const EMBED_LIMITS = {
 	// Combined length of title, description, field names/values, footer and
 	// author — across *all* embeds of a single message.
 	total: 6000,
+	embedsPerMessage: 10,
 } as const;
+
+// The parts of an embed (discord.js EmbedBuilder#data) Discord counts.
+export interface EmbedLike {
+	data: {
+		title?: string;
+		description?: string;
+		footer?: { text: string };
+		author?: { name: string };
+		fields?: { name: string; value: string }[];
+	};
+}
+
+export const embedLength = ({ data }: EmbedLike): number =>
+	(data.title?.length ?? 0) +
+	(data.description?.length ?? 0) +
+	(data.footer?.text.length ?? 0) +
+	(data.author?.name.length ?? 0) +
+	(data.fields ?? []).reduce((total, field) => total + field.name.length + field.value.length, 0);
+
+/**
+ * Groups embeds into as few messages as possible, in order: at most 10
+ * embeds and 6000 characters per message. Each embed must already fit on its
+ * own (see paginateFields).
+ */
+export const packEmbeds = <T extends EmbedLike>(embeds: T[]): T[][] => {
+	const messages: T[][] = [];
+	let message: T[] = [];
+	let messageLength = 0;
+	for (const embed of embeds) {
+		const length = embedLength(embed);
+		if (message.length > 0 && (message.length >= EMBED_LIMITS.embedsPerMessage || messageLength + length > EMBED_LIMITS.total)) {
+			messages.push(message);
+			message = [];
+			messageLength = 0;
+		}
+		message.push(embed);
+		messageLength += length;
+	}
+	if (message.length > 0) {
+		messages.push(message);
+	}
+	return messages;
+};
 
 export interface EmbedField {
 	name: string;

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { GameQueueType } from './GameQueueType';
 import type { Account } from '../database/types';
 import type { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
-import { buildLeagueGameResultMessage, buildTFTGameResultMessage, formatRankLine } from './sendMessage';
+import { buildLeagueGameResultMessage, buildTFTGameResultMessage } from './gameResultMessage';
+import { formatRankLine } from './messageFormat';
 import { getTranslations } from '../translation/translation';
 
 vi.mock('../riot/ddragon', () => ({ getChampionInfo: vi.fn(), getChampionIconUrl: vi.fn() }));

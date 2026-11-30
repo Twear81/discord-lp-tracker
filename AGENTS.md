@@ -100,7 +100,10 @@ src/
 │   ├── tracking.ts       # Orchestration: trackPlayers(), initLastDayInfo(), generateRecapOfTheDay()
 │   ├── gameProcessors.ts # leagueGameProcessor + tftGameProcessor + processGameType (par compte, notif vers chaque serveur abonné)
 │   ├── channels.ts       # fetchOutputChannel — salon de sortie d'un serveur (null si supprimé / inaccessible)
-│   ├── sendMessage.ts    # Génération et envoi des embeds (match + recap)
+│   ├── gameResultMessage.ts # Message de fin de partie (builders purs + envoi)
+│   ├── recapMessages.ts  # Récaps quotidien / mensuel / annuel : builders purs (awards, lignes joueur) + envoi groupé
+│   ├── messageFormat.ts  # Formats partagés : QUEUE_COLORS, rang traduit, progression de rang (🎉/⬇️), médailles, temps de jeu
+│   ├── embedPages.ts     # Limites Discord : paginateFields / paginateLines / packEmbeds
 │   ├── periodRecap.ts    # Récaps mensuel + annuel (generateMonthlyRecap / generateYearlyRecap)
 │   ├── recapStats.ts     # Stats pures des récaps (moyennes, meilleur rang, série, meilleur mois, top champions/traits, plages de dates)
 │   ├── lock.ts           # runExclusive / whenIdle — sérialise tracking, reset quotidien, purge et pre-run
@@ -157,7 +160,7 @@ Tous les appels Riot doivent passer par `limitedRequest(() => api.method(...))`.
 
 **`tft-tactician.json`** — cache local des tacticiens TFT (gitignoré), créé au premier démarrage puis MAJ quotidienne depuis DDragon (`https://ddragon.leagueoflegends.com/cdn/<version>/data/en_US/tft-tactician.json`) par `updateTacticianFile()` (`riot/tactician.ts`, timeout 30 s), chemin dans `TACTICIAN_FILE_PATH`.
 
-**Noms de champions** — `getChampionInfo` (`riot/ddragon.ts`) charge `champion.json` de DDragon (fr_FR / en_US, cache par patch) pour afficher le nom localisé (« Wukong », pas `MonkeyKing`) et l'image. Purement cosmétique : si DDragon ne répond pas, la notification part avec le `championName` du match.
+**Noms de champions et de traits TFT** — `riot/ddragon.ts` charge `champion.json` et `tft-trait.json` de DDragon (fr_FR / en_US, cache par patch) : `getChampionInfo` / `getChampionNameResolver` (« Wukong », pas `MonkeyKing`) et `getTraitNameResolver` (clé complète `DA_18_Executioner`, ou clé sans préfixe `TFT<set>_` → set le plus récent). Purement cosmétique : si DDragon ne répond pas, les messages partent avec les noms bruts.
 
 ## Tracking & Cron Jobs
 
@@ -231,7 +234,8 @@ Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContex
 - **Une commande = un fichier** exportant `data` (`SlashCommandBuilder`) et `execute(interaction)`, puis agrégé dans `commands/index.ts` sous la map `commands`.
 - **Accès base** : uniquement via les modules `src/database/*` (pas de SQL ailleurs). Ils sont **synchrones** : pas d'`await` devant.
 - **Erreurs typées** via `AppError` + `ErrorTypes` (`src/error/error.ts`). On attrape généralement dans la couche appelante et on log via `logger.error(...)`. Côté slash commands, le `catch` délègue à `replyCommandError(interaction, error, fallback, knownErrors)` (`commands/commandError.ts`) qui mappe les `AppError` connues (dont `SERVER_NOT_INITIALIZE`) et répond quel que soit l'état de l'interaction (fresh / deferred / replied).
-- **Messages de fin de partie** : `buildLeagueGameResultMessage` / `buildTFTGameResultMessage` (`tracking/sendMessage.ts`) sont purs (testés) et renvoient une ligne `content` (aperçu des notifications) + l'embed ; les `send*GameResultMessage` ne font que récupérer les assets DDragon et envoyer, avec `allowedMentions: { parse: [] }`. `GameResult.rank` / `lpChange` valent `null` quand inconnus (placements) : jamais de « +0 LP » inventé. Les messages custom (`riot/customMessages.ts`) ferment l'embed dans un dernier champ, une citation par ligne ; les règles sont **listées par priorité** et seules les `MAX_CUSTOM_MESSAGES` (3) premières qui matchent sont gardées — placer une nouvelle règle à son rang d'importance.
+- **Messages de fin de partie** : `buildLeagueGameResultMessage` / `buildTFTGameResultMessage` (`tracking/gameResultMessage.ts`) sont purs (testés) et renvoient une ligne `content` (aperçu des notifications) + l'embed ; les `send*GameResultMessage` ne font que récupérer les assets DDragon et envoyer, avec `allowedMentions: { parse: [] }`. `GameResult.rank` / `lpChange` valent `null` quand inconnus (placements) : jamais de « +0 LP » inventé. Les messages custom (`riot/customMessages.ts`) ferment l'embed dans un dernier champ, une citation par ligne ; les règles sont **listées par priorité** et seules les `MAX_CUSTOM_MESSAGES` (3) premières qui matchent sont gardées — placer une nouvelle règle à son rang d'importance.
+- **Récaps** (`tracking/recapMessages.ts`) : un embed par queue (paginé au-delà des limites), regroupés en **un minimum de messages** (`packEmbeds` : 10 embeds / 6000 caractères par message). Le quotidien lit les compteurs `queue_ranks` + les parties de la fenêtre (`getEndingRecapRangeStart` : le cron de 6h33 couvre la veille) ; mensuel/annuel ouvrent sur des **awards** (≥ 2 joueurs ; winrate / KDA / placement moyen exigent `minGamesForAward` : 5 parties par mois, 20 par an). Rangs via `formatRankLine` / `formatRankProgression` (`messageFormat.ts`), jamais le tier brut.
 - **Réponses éphémères** (`MessageFlags.Ephemeral`) sur les erreurs d'interaction et l'embed `/help`.
 - **Channel de sortie** = `servers.channelId`, récupéré via `fetchOutputChannel` — c'est là que partent les embeds de fin de partie, récap quotidien et récaps mensuel/annuel.
 - **GuildDelete** → nettoyage complet (players + server). Pas besoin de gérer manuellement.
@@ -266,7 +270,7 @@ Conteneur Node qui lance `npm install`, `npm run build` puis `npm start` dans le
 - **Imports** : le tracking importe `client` depuis `src/client.ts`, jamais depuis `src/index.ts` (qui se connecte et déclare les crons à l'import). `src/env.ts` doit rester le premier import de `index.ts`.
 - **Sauvegardes de migration** : `database.backup-v<N>-<date>.sqlite` s'accumulent à chaque migration ; pour annuler une migration, arrêter le bot et remettre la sauvegarde à la place de `database.sqlite` (en supprimant `-wal`/`-shm`).
 - **LP Master+** : Master, Grandmaster et Challenger partagent une seule échelle de LP continue — `getAbsoluteLP` renvoie `2800 + lp` pour les trois (un GM à 520 LP n'est pas « +1000 »).
-- **Meilleur rang des récaps** : calculé depuis `tierAfter/rankAfter/lpAfter`, absents des anciennes games et des games de rattrapage — la ligne est omise quand aucun rang n'est connu.
+- **Rangs des récaps** (meilleur rang, rang début → fin de période) : calculés depuis `tierBefore/…` et `tierAfter/…`, absents des anciennes games (importées) et des games de rattrapage — la ligne est omise quand aucun rang n'est connu.
 - **Rang Riot en retard sur match-v5** : quand une nouvelle game apparaît mais que league-v4 / tft-league renvoie encore exactement le rang stocké, `handleLatestGame` (`tracking/gameProcessors.ts`) n'écrit rien (ni `last*MatchId`, ni compteurs) et la game est retraitée au cycle suivant. Au-delà de `RANK_UPDATE_GRACE_MS` (20 min après la fin de la game) elle est traitée telle quelle — voir `isRankUpdatePending` (`tracking/util.ts`). Pas d'attente au `firstRun`.
 - **TypeScript épinglé en `~6.0`** : typescript-eslint 8 exige `typescript < 6.1`. Passer à TS 6.1+/7 attendra une version de typescript-eslint qui le supporte.
 - **Override `minimatch` `^11.0.4`** (`package.json`) : ESLint 10 et typescript-estree tirent `minimatch` 10.x, vulnérable (GHSA-g3hv-75wg-m249, dev uniquement). À retirer quand ils dépendront d'une version corrigée.

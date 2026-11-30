@@ -8,7 +8,7 @@ import { GameQueueType } from './GameQueueType';
 import { leagueGameProcessor, processGameType, type TrackedAccount } from './gameProcessors';
 import type { PlayerLeagueGameInfo } from '../riot';
 import * as riot from '../riot';
-import * as sendMessage from './sendMessage';
+import * as gameResultMessage from './gameResultMessage';
 
 vi.mock('../riot', () => ({
 	getRecentLeagueMatchIds: vi.fn(),
@@ -18,7 +18,7 @@ vi.mock('../riot', () => ({
 	getTFTGameDetailForCurrentPlayer: vi.fn(),
 	getTFTPlayerRankInfo: vi.fn(),
 }));
-vi.mock('./sendMessage', () => ({
+vi.mock('./gameResultMessage', () => ({
 	sendLeagueGameResultMessage: vi.fn(),
 	sendTFTGameResultMessage: vi.fn(),
 }));
@@ -59,7 +59,7 @@ const tracked = (): TrackedAccount[] => {
 	return listTrackedAccounts().map(account => ({ account, servers: servers.get(account.id) ?? [] }));
 };
 
-const announcedOn = () => vi.mocked(sendMessage.sendLeagueGameResultMessage).mock.calls.map(([channel]) => (channel as unknown as { serverId: string }).serverId);
+const announcedOn = () => vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls.map(([channel]) => (channel as unknown as { serverId: string }).serverId);
 
 describe('processGameType (League)', () => {
 	let accountId: number;
@@ -91,7 +91,7 @@ describe('processGameType (League)', () => {
 		expect(getQueueRank(accountId, SOLO)).toMatchObject({ currentLP: 62, oldLP: 40, dayWins: 1, dayLosses: 0 });
 		expect(queryAll('SELECT matchId, lpGain FROM league_games')).toEqual([{ matchId: 'EUW1_2', lpGain: 22 }]);
 		expect(announcedOn().sort()).toEqual(['flex-off', 'flex-on']);
-		expect(vi.mocked(sendMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: { tier: 'GOLD', rank: 'II', leaguePoints: 62 }, lpChange: 22 });
+		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: { tier: 'GOLD', rank: 'II', leaguePoints: 62 }, lpChange: 22 });
 		// Riot is asked once for the account, not once per server.
 		expect(riot.getRecentLeagueMatchIds).toHaveBeenCalledTimes(1);
 	});
@@ -156,7 +156,7 @@ describe('processGameType (League)', () => {
 
 	it('keeps the other servers notified when one fails', async () => {
 		mockRiot(['EUW1_2', 'EUW1_1'], [game('EUW1_2')], [rankEntry(SOLO, 62)]);
-		vi.mocked(sendMessage.sendLeagueGameResultMessage).mockRejectedValueOnce(new Error('Missing Access'));
+		vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mockRejectedValueOnce(new Error('Missing Access'));
 
 		await processGameType(leagueGameProcessor, tracked(), false);
 

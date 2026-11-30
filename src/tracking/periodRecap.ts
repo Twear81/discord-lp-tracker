@@ -4,27 +4,28 @@ import { getServer, listServers } from '../database/servers';
 import type { Account } from '../database/types';
 import { fetchOutputChannel } from './channels';
 import { GameQueueType, isQueueEnabledOnServer, LEAGUE_QUEUES, TFT_QUEUES } from './GameQueueType';
-import { sendLeagueRecapMessage, sendTFTRecapMessage } from './sendMessage';
-import { calculateLeagueStats, calculateTFTStats, describePeriod, getPeriodRange, type RecapPeriod } from './recapStats';
+import { type PeriodQueueRecap, type PlayerRecapStats, sendPeriodRecap } from './recapMessages';
+import { calculateLeagueStats, calculateTFTStats, describePeriod, getPeriodRange, getTopEntries, type RecapGame, type RecapPeriod, splitTraits } from './recapStats';
 import logger from '../logger/logger';
 
-export interface PlayerRecapStats<TStats> {
-	player: Account;
-	stats: TStats;
-}
-
-// Per-player stats of one queue, best LP gain first; players without a game
-// in that queue are left out.
-const statsByPlayer = <TGame extends { queueType: string }, TStats extends { totalLPGain: number }>(
+// Per-player stats of one queue, best LP gain first, and the server's most
+// played name (champion / trait) of the queue; players without a game in
+// that queue are left out.
+const queueRecap = <TGame extends RecapGame & { queueType: string }, TStats extends { totalLPGain: number }>(
 	players: Account[],
 	gamesByPlayer: Map<number, TGame[]>,
 	queueType: GameQueueType,
 	calculate: (games: TGame[]) => TStats,
-): PlayerRecapStats<TStats>[] => players
-	.map(player => ({ player, games: (gamesByPlayer.get(player.id) ?? []).filter(game => game.queueType === queueType) }))
-	.filter(({ games }) => games.length > 0)
-	.map(({ player, games }) => ({ player, stats: calculate(games) }))
-	.sort((a, b) => b.stats.totalLPGain - a.stats.totalLPGain);
+	namesOf: (game: TGame) => string[],
+) => {
+	const played = players
+		.map(player => ({ player, games: (gamesByPlayer.get(player.id) ?? []).filter(game => game.queueType === queueType) }))
+		.filter(({ games }) => games.length > 0);
+	const entries: PlayerRecapStats<TStats>[] = played
+		.map(({ player, games }) => ({ player, stats: calculate(games) }))
+		.sort((a, b) => b.stats.totalLPGain - a.stats.totalLPGain);
+	return { queueType, entries, favorite: getTopEntries(played.flatMap(({ games }) => games), namesOf, 1)[0] };
+};
 
 const generateRecap = async (period: RecapPeriod, serverId?: string): Promise<void> => {
 	const label = describePeriod(period);
@@ -52,17 +53,18 @@ const generateRecap = async (period: RecapPeriod, serverId?: string): Promise<vo
 			const tftGamesByPlayer = listTFTGamesInRange(playerIds, start, end);
 
 			// Flex and TFT follow the server toggles, like the daily recap.
-			for (const queueType of LEAGUE_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue))) {
-				const entries = statsByPlayer(players, leagueGamesByPlayer, queueType, games => calculateLeagueStats(games, server.lang));
-				if (entries.length > 0) {
-					await sendLeagueRecapMessage(channel, entries, period, queueType, server.lang);
-				}
-			}
-			for (const queueType of TFT_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue))) {
-				const entries = statsByPlayer(players, tftGamesByPlayer, queueType, calculateTFTStats);
-				if (entries.length > 0) {
-					await sendTFTRecapMessage(channel, entries, period, queueType, server.lang);
-				}
+			const recaps: PeriodQueueRecap[] = [
+				...LEAGUE_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue)).map(queueType => ({
+					kind: 'league' as const,
+					...queueRecap(players, leagueGamesByPlayer, queueType, games => calculateLeagueStats(games, server.lang), game => [game.championName]),
+				})),
+				...TFT_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue)).map(queueType => ({
+					kind: 'tft' as const,
+					...queueRecap(players, tftGamesByPlayer, queueType, calculateTFTStats, game => splitTraits(game.mainTraits)),
+				})),
+			].filter(recap => recap.entries.length > 0);
+			if (recaps.length > 0) {
+				await sendPeriodRecap(channel, recaps, period, server.lang);
 			}
 		} catch (error) {
 			if (serverId) throw error;

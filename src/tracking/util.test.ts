@@ -12,6 +12,8 @@ import {
 	RANK_UPDATE_GRACE_MS,
 	isGameDurationValid,
 	isTimestampInRecapRange,
+	getEndingRecapRangeStart,
+	getRecapRangeStart,
 	MIN_GAME_DURATION_SECONDS,
 	RECAP_CUTOFF_HOUR,
 	RECAP_CUTOFF_MINUTE,
@@ -111,6 +113,22 @@ describe('isTimestampInRecapRange', () => {
 		}
 		expect(isTimestampInRecapRange(cutoff.getTime())).toBe(true);
 		expect(isTimestampInRecapRange(cutoff.getTime() - 1)).toBe(false);
+	});
+});
+
+describe('getRecapRangeStart', () => {
+	it('starts at the latest reset', () => {
+		expect(getRecapRangeStart(new Date(2026, 10, 29, 20, 0))).toEqual(new Date(2026, 10, 29, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE));
+		expect(getRecapRangeStart(new Date(2026, 10, 29, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE))).toEqual(new Date(2026, 10, 29, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE));
+		expect(getRecapRangeStart(new Date(2026, 10, 29, 2, 0))).toEqual(new Date(2026, 10, 28, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE));
+	});
+});
+
+describe('getEndingRecapRangeStart', () => {
+	it('covers the previous day when the morning recap runs at, or a bit after, the reset', () => {
+		const yesterdayReset = new Date(2026, 10, 28, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE);
+		expect(getEndingRecapRangeStart(new Date(2026, 10, 29, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE))).toEqual(yesterdayReset);
+		expect(getEndingRecapRangeStart(new Date(2026, 10, 29, RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE + 10))).toEqual(yesterdayReset);
 	});
 });
 

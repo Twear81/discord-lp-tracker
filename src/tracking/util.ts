@@ -94,27 +94,28 @@ export const planMatches = <Q>(queues: Array<Q | null>): MatchPlan[] => {
 
 export const isGameDurationValid = (durationSeconds: number): boolean => durationSeconds >= MIN_GAME_DURATION_SECONDS;
 
+// Start of the current daily recap window: the latest reset at or before `now`.
+export const getRecapRangeStart = (now: Date): Date => {
+	const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE, 0, 0);
+	// Earlier in the day than the cutoff: the window started the day before.
+	if (cutoff.getTime() > now.getTime()) {
+		cutoff.setDate(cutoff.getDate() - 1);
+	}
+	return cutoff;
+};
+
+// Start of the window the morning recap covers. It runs right at (or a few
+// minutes after) the reset, when getRecapRangeStart(now) would already be
+// the new, empty window: look half a day back instead.
+export const getEndingRecapRangeStart = (now: Date): Date =>
+	getRecapRangeStart(new Date(now.getTime() - 12 * 60 * 60 * 1000));
+
 export function isTimestampInRecapRange(timestamp: number): boolean {
 	// Convert timestamp to milliseconds if it's in seconds
 	if (timestamp < 1e12) {
-		timestamp *= 1000; // Convert from seconds to milliseconds
+		timestamp *= 1000;
 	}
-
-	const now = new Date();
-
-	// Set the cutoff time today
-	const todayCutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), RECAP_CUTOFF_HOUR, RECAP_CUTOFF_MINUTE, 0, 0);
-
-	// If we're earlier in the day than the cutoff, "last 24h" starts at the
-	// previous day's cutoff instead of today's.
-	if (now.getHours() < RECAP_CUTOFF_HOUR || (now.getHours() === RECAP_CUTOFF_HOUR && now.getMinutes() < RECAP_CUTOFF_MINUTE)) {
-		todayCutoff.setDate(todayCutoff.getDate() - 1);
-	}
-
-	const cutoffTimestamp = todayCutoff.getTime();
-
-	// Check if the timestamp falls within the range
-	return timestamp >= cutoffTimestamp;
+	return timestamp >= getRecapRangeStart(new Date()).getTime();
 }
 
 export const calculateLPDifference = (beforeRank: string, afterRank: string, beforeTier: string, afterTier: string, beforeLP: number, afterLP: number): number => {

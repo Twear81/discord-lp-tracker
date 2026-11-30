@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EMBED_LIMITS, paginateFields, paginateLines } from './embedPages';
+import { EMBED_LIMITS, embedLength, packEmbeds, paginateFields, paginateLines } from './embedPages';
 
 const field = (i: number, valueLength = 10) => ({ name: `Player${i}`, value: 'x'.repeat(valueLength) });
 
@@ -45,5 +45,28 @@ describe('paginateLines', () => {
 
 	it('returns no page for no lines', () => {
 		expect(paginateLines([], '\n', 10)).toEqual([]);
+	});
+});
+
+describe('packEmbeds', () => {
+	const embed = (length: number) => ({ data: { title: 'x'.repeat(length) } });
+
+	it('groups embeds into one message while they fit', () => {
+		expect(packEmbeds([embed(100), embed(100), embed(100)]).map(message => message.length)).toEqual([3]);
+	});
+
+	it('never puts more than 10 embeds in a message', () => {
+		expect(packEmbeds(Array.from({ length: 23 }, () => embed(10))).map(message => message.length)).toEqual([10, 10, 3]);
+	});
+
+	it('splits on the 6000-character total of a message, keeping the order', () => {
+		const embeds = [embed(2500), embed(2500), embed(2500), embed(100)];
+		const messages = packEmbeds(embeds);
+		expect(messages.map(message => message.length)).toEqual([2, 2]);
+		expect(messages.flat()).toEqual(embeds);
+	});
+
+	it('counts fields, footer and author', () => {
+		expect(embedLength({ data: { title: 'ab', description: 'cde', footer: { text: 'f' }, author: { name: 'gh' }, fields: [{ name: 'i', value: 'jk' }] } })).toBe(11);
 	});
 });

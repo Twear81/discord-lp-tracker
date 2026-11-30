@@ -6,7 +6,7 @@ import type { Account, QueueRank } from '../database/types';
 import { getCommandLang, replyCommandError } from './commandError';
 import { GameQueueType } from '../tracking/GameQueueType';
 import { sortPlayersByRank } from '../tracking/rank';
-import { QUEUE_COLORS } from '../tracking/sendMessage';
+import { QUEUE_COLORS } from '../tracking/messageFormat';
 import { EMBED_LIMITS, paginateLines } from '../tracking/embedPages';
 import { GameTranslations, getTranslations } from '../translation/translation';
 import logger from '../logger/logger';

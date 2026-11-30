@@ -9,6 +9,9 @@ export interface RecapGame {
 	gameDurationSeconds: number;
 	win: boolean;
 	lpGain: number | null;
+	tierBefore: string | null;
+	rankBefore: string | null;
+	lpBefore: number | null;
 	rankAfter: string | null;
 	tierAfter: string | null;
 	lpAfter: number | null;
@@ -19,9 +22,6 @@ export interface RecapLeagueGame extends RecapGame {
 	deaths: number;
 	assists: number;
 	totalCS: number;
-	damage: number;
-	visionScore: number;
-	pings: number;
 	scoreRating: number;
 	teamRankPosition: number | null;
 	championName: string;
@@ -55,18 +55,19 @@ export interface CommonRecapStats {
 	longestWinStreak: number;
 	// Highest rank reached after a game of the period.
 	peakRank?: PeakRank;
+	// Rank before the first / after the last game of the period that has one.
+	startRank?: PeakRank;
+	endRank?: PeakRank;
 	// Month (1-12) with the highest LP gain — meaningful for a yearly recap.
 	bestMonth?: { month: number; lpGain: number };
 }
 
 export interface LeagueRecapStats extends CommonRecapStats {
 	averageKDA: { kills: number; deaths: number; assists: number };
+	// (kills + assists) / deaths over the period, deaths floored at 1.
+	kdaRatio: number;
 	averageScore: number;
-	averageDamage: number;
 	averageCSPerMin: number;
-	averageVisionPerMin: number;
-	totalCS: number;
-	totalPing: number;
 	averageTeamRank?: number;
 	averageTeamRankLabel?: string;
 	topChampions: CountedEntry[];
@@ -105,6 +106,26 @@ export const getPeakRank = (games: RecapGame[]): PeakRank | undefined => {
 		}
 	}
 	return peak;
+};
+
+const toRank = (tier: string | null, rank: string | null, leaguePoints: number | null): PeakRank | undefined =>
+	isKnownTier(tier) && rank != null && leaguePoints != null ? { tier, rank, leaguePoints } : undefined;
+
+// Rank before the first game / after the last game that knows it (old and
+// catch-up games don't).
+export const getStartAndEndRanks = (games: RecapGame[]): { startRank?: PeakRank; endRank?: PeakRank } => {
+	const chronological = [...games].sort((a, b) => a.gameEndTimestamp - b.gameEndTimestamp);
+	let startRank: PeakRank | undefined;
+	for (const game of chronological) {
+		startRank = toRank(game.tierBefore, game.rankBefore, game.lpBefore);
+		if (startRank) break;
+	}
+	let endRank: PeakRank | undefined;
+	for (const game of chronological.reverse()) {
+		endRank = toRank(game.tierAfter, game.rankAfter, game.lpAfter);
+		if (endRank) break;
+	}
+	return { startRank, endRank };
 };
 
 // Local-time month, consistent with the recap date ranges.
@@ -150,6 +171,7 @@ const calculateCommonStats = (games: RecapGame[]): CommonRecapStats => {
 		winrate: totalGames > 0 ? (wins / totalGames) * 100 : 0,
 		longestWinStreak: getLongestWinStreak(games),
 		peakRank: getPeakRank(games),
+		...getStartAndEndRanks(games),
 		bestMonth: getBestMonth(games),
 	};
 };
@@ -171,20 +193,15 @@ export const calculateLeagueStats = (games: RecapLeagueGame[], lang: string): Le
 		averageTeamRankLabel = getTeamRankLabelFromPosition(roundedPosition, lang);
 	}
 
-	const totalCS = sum(games, game => game.totalCS);
+	const kills = sum(games, game => game.kills);
+	const deaths = sum(games, game => game.deaths);
+	const assists = sum(games, game => game.assists);
 	return {
 		...common,
-		averageKDA: {
-			kills: sum(games, game => game.kills) / totalGames,
-			deaths: sum(games, game => game.deaths) / totalGames,
-			assists: sum(games, game => game.assists) / totalGames,
-		},
+		averageKDA: { kills: kills / totalGames, deaths: deaths / totalGames, assists: assists / totalGames },
+		kdaRatio: (kills + assists) / Math.max(deaths, 1),
 		averageScore: sum(games, game => game.scoreRating) / totalGames,
-		averageDamage: sum(games, game => game.damage) / totalGames,
-		averageCSPerMin: totalCS / minutesPlayed,
-		averageVisionPerMin: sum(games, game => game.visionScore) / minutesPlayed,
-		totalCS,
-		totalPing: sum(games, game => game.pings),
+		averageCSPerMin: sum(games, game => game.totalCS) / minutesPlayed,
 		averageTeamRank,
 		averageTeamRankLabel,
 		topChampions: getTopEntries(games, game => [game.championName]),

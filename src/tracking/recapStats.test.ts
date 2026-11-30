@@ -5,6 +5,7 @@ import {
 	getBestMonth,
 	getLongestWinStreak,
 	getPeakRank,
+	getStartAndEndRanks,
 	getPeriodRange,
 	getPreviousMonth,
 	getTopEntries,
@@ -21,6 +22,9 @@ const game = (overrides: Partial<RecapGame> = {}): RecapGame => ({
 	gameDurationSeconds: 1800,
 	win: true,
 	lpGain: 20,
+	tierBefore: null,
+	rankBefore: null,
+	lpBefore: null,
 	rankAfter: null,
 	tierAfter: null,
 	lpAfter: null,
@@ -29,7 +33,7 @@ const game = (overrides: Partial<RecapGame> = {}): RecapGame => ({
 
 const leagueGame = (overrides: Partial<RecapLeagueGame> = {}): RecapLeagueGame => ({
 	...game(),
-	kills: 5, deaths: 2, assists: 8, totalCS: 180, damage: 20000, visionScore: 30, pings: 10, scoreRating: 7,
+	kills: 5, deaths: 2, assists: 8, totalCS: 180, scoreRating: 7,
 	teamRankPosition: 0, championName: 'Ahri',
 	...overrides,
 });
@@ -77,6 +81,26 @@ describe('getPeakRank', () => {
 
 	it('is undefined without any known rank', () => {
 		expect(getPeakRank([game()])).toBeUndefined();
+	});
+});
+
+describe('getStartAndEndRanks', () => {
+	it('takes the rank before the first known game and after the last one', () => {
+		const games = [
+			game({ gameEndTimestamp: at(3, 3), tierBefore: 'GOLD', rankBefore: 'I', lpBefore: 80, tierAfter: 'PLATINUM', rankAfter: 'IV', lpAfter: 0 }),
+			// Catch-up game: no rank, skipped.
+			game({ gameEndTimestamp: at(3, 1) }),
+			game({ gameEndTimestamp: at(3, 2), tierBefore: 'GOLD', rankBefore: 'I', lpBefore: 60, tierAfter: 'GOLD', rankAfter: 'I', lpAfter: 80 }),
+			game({ gameEndTimestamp: at(3, 4) }),
+		];
+		expect(getStartAndEndRanks(games)).toEqual({
+			startRank: { tier: 'GOLD', rank: 'I', leaguePoints: 60 },
+			endRank: { tier: 'PLATINUM', rank: 'IV', leaguePoints: 0 },
+		});
+	});
+
+	it('is empty without known ranks', () => {
+		expect(getStartAndEndRanks([game()])).toEqual({ startRank: undefined, endRank: undefined });
 	});
 });
 
@@ -131,6 +155,8 @@ describe('calculateLeagueStats', () => {
 		expect(stats.winrate).toBe(50);
 		expect(stats.totalLPGain).toBe(10);
 		expect(stats.averageCSPerMin).toBeCloseTo(6);
+		// (2 × 5 kills + 2 × 8 assists) / (2 × 2 deaths)
+		expect(stats.kdaRatio).toBeCloseTo(6.5);
 		expect(stats.averageTeamRank).toBe(0.5);
 		expect(stats.averageTeamRankLabel).toBe('🥈 Solid');
 		expect(stats.topChampions.map(c => c.name)).toEqual(['Ahri', 'Zed']);

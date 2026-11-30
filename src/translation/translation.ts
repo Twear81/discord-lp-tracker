@@ -74,6 +74,33 @@ export interface HelpTranslations {
     description: string;
 }
 
+export interface RecapTranslations {
+    // Locale Intl des dates ("dimanche 29 novembre").
+    locale: string;
+    winsLosses: (wins: number, losses: number) => string;
+    games: (count: number) => string;
+    // Gain de LP inconnu (placements terminés pendant la période).
+    placements: string;
+    peak: string;
+    streak: (count: number) => string;
+    avgPlacement: string;
+    level: string;
+    bestMonth: string;
+    awards: {
+        playerOfTheDay: string;
+        toughDay: string;
+        biggestGain: string;
+        bestWinrate: string;
+        grinder: string;
+        bestKda: string;
+        longestStreak: string;
+        serverChampion: string;
+        bestPlacement: string;
+        mostFirsts: string;
+        serverTrait: string;
+    };
+}
+
 export interface GameTranslations {
     // Commun
     tierNames: Record<string, string>;
@@ -85,24 +112,16 @@ export interface GameTranslations {
     yearlyRecapTitles: Record<GameQueueType, string>;
     league: string;
     unranked: string;
-    wins: string;
-    losses: string;
     win: string;
     loss: string;
-    games: string;
-    winrate: string;
 
     // League of Legends
     kda: string;
     time: string;
     score: string;
     csPerMin: string;
-    totalCs: string;
-    pings: string;
     damage: string;
     visionPerMin: string;
-    teamRank: string;
-    avgTeamRank: string;
 
     // Teamfight Tactics (TFT)
     placementLabel: (placement: number) => string;
@@ -111,7 +130,6 @@ export interface GameTranslations {
     eliminated: string;
     mainTraits: string;
     goldLeft: string;
-    avgPlacement: string;
 
     // Commandes (/leaderboard, /list, /monthlyrecap)
     leaderboardTitles: Record<GameQueueType, string>;
@@ -122,16 +140,9 @@ export interface GameTranslations {
     help: HelpTranslations;
     commands: CommandTranslations;
 
-    // Récaps mensuel / annuel
-    monthlyStats: string;
-    yearlyStats: string;
+    // Récaps quotidien / mensuel / annuel
     monthNames: readonly string[];
-    peakRank: string;
-    winStreak: string;
-    bestMonth: string;
-    topChampions: string;
-    firstPlaces: string;
-    topTraits: string;
+    recap: RecapTranslations;
 }
 
 const allTranslations = {
@@ -152,49 +163,41 @@ const allTranslations = {
         gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
             `**${riotId}** — ${outcome} en ${queue}${lp ? ` (${lp})` : ""}`,
         recapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[📈 Résumé Quotidien SoloQ]",
-            [GameQueueType.RANKED_FLEX_SR]: "[📊 Résumé Quotidien Flex]",
-            [GameQueueType.RANKED_CLASH]: "[⚔️ Résumé Quotidien Clash]",
-            [GameQueueType.RANKED_5v5]: "[🎯 Résumé Quotidien 5v5]",
-            [GameQueueType.RANKED_TFT]: "[📜 Résumé Quotidien TFT]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🤝 Résumé Quotidien TFT Double]"
+            [GameQueueType.RANKED_SOLO_5x5]: "📈 Récap quotidien SoloQ",
+            [GameQueueType.RANKED_FLEX_SR]: "📈 Récap quotidien Flex",
+            [GameQueueType.RANKED_CLASH]: "📈 Récap quotidien Clash",
+            [GameQueueType.RANKED_5v5]: "📈 Récap quotidien 5v5",
+            [GameQueueType.RANKED_TFT]: "📈 Récap quotidien TFT",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 Récap quotidien TFT Double",
         },
         monthlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[📜 Résumé Mensuel SoloQ]",
-            [GameQueueType.RANKED_FLEX_SR]: "[📜 Résumé Mensuel Flex]",
-            [GameQueueType.RANKED_CLASH]: "[📜 Résumé Mensuel Clash]",
-            [GameQueueType.RANKED_5v5]: "[📜 Résumé Mensuel 5v5]",
-            [GameQueueType.RANKED_TFT]: "[📜 Résumé Mensuel TFT]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[📜 Résumé Mensuel TFT Double]"
+            [GameQueueType.RANKED_SOLO_5x5]: "📅 Récap mensuel SoloQ",
+            [GameQueueType.RANKED_FLEX_SR]: "📅 Récap mensuel Flex",
+            [GameQueueType.RANKED_CLASH]: "📅 Récap mensuel Clash",
+            [GameQueueType.RANKED_5v5]: "📅 Récap mensuel 5v5",
+            [GameQueueType.RANKED_TFT]: "📅 Récap mensuel TFT",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 Récap mensuel TFT Double",
         },
         yearlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[🎆 Résumé Annuel SoloQ]",
-            [GameQueueType.RANKED_FLEX_SR]: "[🎆 Résumé Annuel Flex]",
-            [GameQueueType.RANKED_CLASH]: "[🎆 Résumé Annuel Clash]",
-            [GameQueueType.RANKED_5v5]: "[🎆 Résumé Annuel 5v5]",
-            [GameQueueType.RANKED_TFT]: "[🎆 Résumé Annuel TFT]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🎆 Résumé Annuel TFT Double]"
+            [GameQueueType.RANKED_SOLO_5x5]: "🎆 Récap annuel SoloQ",
+            [GameQueueType.RANKED_FLEX_SR]: "🎆 Récap annuel Flex",
+            [GameQueueType.RANKED_CLASH]: "🎆 Récap annuel Clash",
+            [GameQueueType.RANKED_5v5]: "🎆 Récap annuel 5v5",
+            [GameQueueType.RANKED_TFT]: "🎆 Récap annuel TFT",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 Récap annuel TFT Double",
         },
         league: "LP",
         unranked: "Non classé",
-        wins: "Victoires",
-        losses: "Défaites",
         win: "Victoire",
         loss: "Défaite",
-        games: "Parties",
-        winrate: "Winrate",
 
         // LoL (avec les emojis)
         kda: "⚔️ KDA",
         time: "⏱️ Durée",
         score: "⭐ Score",
         csPerMin: "🌾 CS/m",
-        totalCs: "🌾 CS",
-        pings: "🔔 Pings",
         damage: "💥 Dégâts",
         visionPerMin: "👁️ Vision/m",
-        teamRank: "🤝 Rang d'équipe",
-        avgTeamRank: "🤝 Rang d'équipe moyen",
 
         // TFT (avec les emojis)
         placementLabel: (placement: number) => `${placement}${placement === 1 ? "re" : "e"} place`,
@@ -203,7 +206,6 @@ const allTranslations = {
         eliminated: "💀 Joueurs Éliminés",
         mainTraits: "✨ Traits Principaux",
         goldLeft: "💰 Or Restant",
-        avgPlacement: "🏆 Placement moyen",
 
         // Commandes
         leaderboardTitles: {
@@ -296,15 +298,31 @@ const allTranslations = {
             tftToggle: (enabled: boolean) => enabled ? "✅ Les parties TFT (solo et double) sont maintenant suivies." : "⏸️ Les parties TFT (solo et double) ne sont plus suivies.",
             languageChanged: "✅ Le bot parle maintenant français.",
         },
-        monthlyStats: "Statistiques du mois",
-        yearlyStats: "Statistiques de l'année",
         monthNames: ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'],
-        peakRank: "🏔️ Meilleur rang",
-        winStreak: "🔥 Meilleure série de victoires",
-        bestMonth: "📅 Meilleur mois",
-        topChampions: "🧙 Champions favoris",
-        firstPlaces: "🥇 Top 1",
-        topTraits: "✨ Traits favoris",
+        recap: {
+            locale: "fr-FR",
+            winsLosses: (wins: number, losses: number) => `${wins}V – ${losses}D`,
+            games: (count: number) => `${count} partie${count > 1 ? "s" : ""}`,
+            placements: "🆕 Placements",
+            peak: "🔝 Pic",
+            streak: (count: number) => `🔥 Série de ${count}`,
+            avgPlacement: "🎯 Placement moyen",
+            level: "🌟 Niveau",
+            bestMonth: "📅 Meilleur mois",
+            awards: {
+                playerOfTheDay: "🏆 Joueur du jour",
+                toughDay: "🥶 Journée difficile",
+                biggestGain: "🏆 Plus gros gain",
+                bestWinrate: "🎯 Meilleur winrate",
+                grinder: "⏱️ Plus gros grinder",
+                bestKda: "⚔️ Meilleur KDA",
+                longestStreak: "🔥 Plus longue série",
+                serverChampion: "🧙 Champion du serveur",
+                bestPlacement: "🎯 Meilleur placement moyen",
+                mostFirsts: "🥇 Plus de top 1",
+                serverTrait: "✨ Trait du serveur",
+            },
+        },
     },
 
     en: {
@@ -324,49 +342,41 @@ const allTranslations = {
         gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
             `**${riotId}** — ${outcome} in ${queue}${lp ? ` (${lp})` : ""}`,
         recapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[📈 SoloQ Daily Recap]",
-            [GameQueueType.RANKED_FLEX_SR]: "[📊 Flex Daily Recap]",
-            [GameQueueType.RANKED_CLASH]: "[⚔️ Clash Daily Recap]",
-            [GameQueueType.RANKED_5v5]: "[🎯 Ranked 5v5 Daily Recap]",
-            [GameQueueType.RANKED_TFT]: "[📜 TFT Daily Recap]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🤝 TFT Double Daily Recap]"
+            [GameQueueType.RANKED_SOLO_5x5]: "📈 SoloQ daily recap",
+            [GameQueueType.RANKED_FLEX_SR]: "📈 Flex daily recap",
+            [GameQueueType.RANKED_CLASH]: "📈 Clash daily recap",
+            [GameQueueType.RANKED_5v5]: "📈 5v5 daily recap",
+            [GameQueueType.RANKED_TFT]: "📈 TFT daily recap",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 TFT Double daily recap",
         },
         monthlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[📜 Monthly Recap SoloQ]",
-            [GameQueueType.RANKED_FLEX_SR]: "[📜 Monthly Recap Flex]",
-            [GameQueueType.RANKED_CLASH]: "[📜 Monthly Recap Clash]",
-            [GameQueueType.RANKED_5v5]: "[📜 Monthly Recap 5v5]",
-            [GameQueueType.RANKED_TFT]: "[📜 Monthly Recap TFT]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[📜 Monthly Recap TFT Double]"
+            [GameQueueType.RANKED_SOLO_5x5]: "📅 SoloQ monthly recap",
+            [GameQueueType.RANKED_FLEX_SR]: "📅 Flex monthly recap",
+            [GameQueueType.RANKED_CLASH]: "📅 Clash monthly recap",
+            [GameQueueType.RANKED_5v5]: "📅 5v5 monthly recap",
+            [GameQueueType.RANKED_TFT]: "📅 TFT monthly recap",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 TFT Double monthly recap",
         },
         yearlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "[🎆 Yearly Recap SoloQ]",
-            [GameQueueType.RANKED_FLEX_SR]: "[🎆 Yearly Recap Flex]",
-            [GameQueueType.RANKED_CLASH]: "[🎆 Yearly Recap Clash]",
-            [GameQueueType.RANKED_5v5]: "[🎆 Yearly Recap 5v5]",
-            [GameQueueType.RANKED_TFT]: "[🎆 Yearly Recap TFT]",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "[🎆 Yearly Recap TFT Double]"
+            [GameQueueType.RANKED_SOLO_5x5]: "🎆 SoloQ yearly recap",
+            [GameQueueType.RANKED_FLEX_SR]: "🎆 Flex yearly recap",
+            [GameQueueType.RANKED_CLASH]: "🎆 Clash yearly recap",
+            [GameQueueType.RANKED_5v5]: "🎆 5v5 yearly recap",
+            [GameQueueType.RANKED_TFT]: "🎆 TFT yearly recap",
+            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 TFT Double yearly recap",
         },
         league: "LP",
         unranked: "Unranked",
-        wins: "Wins",
-        losses: "Losses",
         win: "Victory",
         loss: "Defeat",
-        games: "Games",
-        winrate: "Winrate",
 
         // LoL (with emojis)
         kda: "⚔️ KDA",
         time: "⏱️ Duration",
         score: "⭐ Score",
         csPerMin: "🌾 CS/m",
-        totalCs: "🌾 CS",
-        pings: "🔔 Pings",
         damage: "💥 Damage",
         visionPerMin: "👁️ Vision/m",
-        teamRank: "🤝 Team Rank",
-        avgTeamRank: "🤝 Avg Team Rank",
 
         // TFT (with emojis)
         placementLabel: (placement: number) => `${placement}${ordinalSuffixEn(placement)} place`,
@@ -375,7 +385,6 @@ const allTranslations = {
         eliminated: "💀 Players Eliminated",
         mainTraits: "✨ Main Traits",
         goldLeft: "💰 Gold Left",
-        avgPlacement: "🏆 Avg Placement",
 
         // Commands
         leaderboardTitles: {
@@ -468,15 +477,31 @@ const allTranslations = {
             tftToggle: (enabled: boolean) => enabled ? "✅ TFT games (solo and double up) are now tracked." : "⏸️ TFT games (solo and double up) are no longer tracked.",
             languageChanged: "✅ The bot now speaks English.",
         },
-        monthlyStats: "Monthly statistics",
-        yearlyStats: "Yearly statistics",
         monthNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
-        peakRank: "🏔️ Peak rank",
-        winStreak: "🔥 Best win streak",
-        bestMonth: "📅 Best month",
-        topChampions: "🧙 Favorite champions",
-        firstPlaces: "🥇 First places",
-        topTraits: "✨ Favorite traits",
+        recap: {
+            locale: "en-US",
+            winsLosses: (wins: number, losses: number) => `${wins}W – ${losses}L`,
+            games: (count: number) => `${count} game${count > 1 ? "s" : ""}`,
+            placements: "🆕 Placements",
+            peak: "🔝 Peak",
+            streak: (count: number) => `🔥 ${count}-win streak`,
+            avgPlacement: "🎯 Avg placement",
+            level: "🌟 Level",
+            bestMonth: "📅 Best month",
+            awards: {
+                playerOfTheDay: "🏆 Player of the day",
+                toughDay: "🥶 Tough day",
+                biggestGain: "🏆 Biggest gain",
+                bestWinrate: "🎯 Best winrate",
+                grinder: "⏱️ Biggest grinder",
+                bestKda: "⚔️ Best KDA",
+                longestStreak: "🔥 Longest streak",
+                serverChampion: "🧙 Server's champion",
+                bestPlacement: "🎯 Best avg placement",
+                mostFirsts: "🥇 Most first places",
+                serverTrait: "✨ Server's trait",
+            },
+        },
     },
 } as const; // Utilisation de 'as const' pour TypeScript pour des types stricts
 

@@ -10,7 +10,7 @@ import { getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeague
 import { fetchOutputChannel } from './channels';
 import { type GameQueueType, isQueueEnabledOnServer } from './GameQueueType';
 import { parseRankEntries, type RankEntry } from './rank';
-import { sendLeagueGameResultMessage, sendTFTGameResultMessage } from './sendMessage';
+import { sendLeagueGameResultMessage, sendTFTGameResultMessage } from './gameResultMessage';
 import { getLPGainFromSnapshot, getNewMatchIds, isGameDurationValid, isRankUpdatePending, isTimestampInRecapRange, isTooOldToAnnounce, planMatches, type RankSnapshot } from './util';
 
 // What the shared flow needs from a League or TFT game.

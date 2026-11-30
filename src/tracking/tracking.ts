@@ -1,6 +1,7 @@
 import { listAccountsOfServer, listTrackedAccounts, updateAccountName } from '../database/accounts';
 import { getQueueRank, initializeRank, listQueueRanksOfServer, resetDailyStats, setDayStartSnapshot } from '../database/ranks';
 import { listServers, listServersByAccount } from '../database/servers';
+import { listLeagueGamesInRange, listTFTGamesInRange } from '../database/games';
 import type { RankValue } from '../database/types';
 import logger from '../logger/logger';
 import { getAccountByPUUID, getPlayerRankInfo, getTFTPlayerRankInfo } from '../riot';
@@ -8,8 +9,8 @@ import { fetchOutputChannel } from './channels';
 import { GameQueueType, isQueueEnabledOnServer, LEAGUE_QUEUES, TFT_QUEUES } from './GameQueueType';
 import { leagueGameProcessor, processGameType, tftGameProcessor, type TrackedAccount } from './gameProcessors';
 import { parseRankEntries, type RankEntry } from './rank';
-import { generatePlayerRecapInfo, sendRecapMessage } from './sendMessage';
-import { isTimestampInRecapRange } from './util';
+import { type DailyQueueRecap, generateDailyPlayerRecaps, isTFTQueue, sendDailyRecap } from './recapMessages';
+import { getEndingRecapRangeStart, isTimestampInRecapRange } from './util';
 
 const listTracked = (): TrackedAccount[] => {
 	const serversByAccount = listServersByAccount();
@@ -124,21 +125,33 @@ const DAILY_RECAP_QUEUES: readonly GameQueueType[] = [
 
 export const generateRecapOfTheDay = async (): Promise<void> => {
 	logger.info('📝 Starting daily recap generation...');
+	const now = new Date();
+	// The recap covers the day that started at the previous reset.
+	const day = getEndingRecapRangeStart(now);
 	for (const server of listServers()) {
 		// One server's failure must not cost the others their recap.
 		try {
 			const accounts = listAccountsOfServer(server.id);
 			if (accounts.length === 0) continue;
 
+			// The day's games, fetched once per table for every queue.
+			const accountIds = accounts.map(account => account.id);
+			const leagueGames = listLeagueGamesInRange(accountIds, day, now);
+			const tftGames = listTFTGamesInRange(accountIds, day, now);
+			const recaps: DailyQueueRecap[] = DAILY_RECAP_QUEUES
+				.filter(queue => isQueueEnabledOnServer(server, queue))
+				.map(queueType => ({
+					queueType,
+					players: isTFTQueue(queueType)
+						? generateDailyPlayerRecaps(accounts, listQueueRanksOfServer(server.id, queueType), tftGames)
+						: generateDailyPlayerRecaps(accounts, listQueueRanksOfServer(server.id, queueType), leagueGames),
+				}))
+				.filter(recap => recap.players.length > 0);
+			if (recaps.length === 0) continue;
+
 			const channel = await fetchOutputChannel(server);
 			if (!channel) continue;
-
-			for (const queueType of DAILY_RECAP_QUEUES.filter(queue => isQueueEnabledOnServer(server, queue))) {
-				const recapInfo = generatePlayerRecapInfo(accounts, listQueueRanksOfServer(server.id, queueType));
-				if (recapInfo.length > 0) {
-					await sendRecapMessage(channel, recapInfo, queueType, server.lang);
-				}
-			}
+			await sendDailyRecap(channel, recaps, day, server.lang);
 		} catch (error) {
 			logger.error(`❌ Daily recap failed for server ${server.id}:`, error);
 		}
