@@ -40,11 +40,11 @@ const positiveIntFromEnv = (name: string, fallback: number): number => {
 export const RATE_LIMIT = {
 	requests: positiveIntFromEnv('RIOT_RATE_LIMIT', 100),
 	windowMs: positiveIntFromEnv('RIOT_RATE_WINDOW_MS', 120_000),
-	minTimeMs: positiveIntFromEnv('RIOT_MIN_TIME_MS', 50),
+	minTimeMs: positiveIntFromEnv('RIOT_MIN_TIME_MS', 70),
 } as const;
 
 const makeLimiter = () => new Bottleneck({
-	minTime: RATE_LIMIT.minTimeMs, // 50ms by default (< 20 requests per second)
+	minTime: RATE_LIMIT.minTimeMs, // 70ms by default (~14 requests per second: margin under the 20 req / s of a dev key)
 	reservoir: RATE_LIMIT.requests, // 100 requests…
 	reservoirRefreshAmount: RATE_LIMIT.requests,
 	reservoirRefreshInterval: RATE_LIMIT.windowMs, // …every 2 minutes by default

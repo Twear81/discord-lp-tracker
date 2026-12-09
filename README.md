@@ -102,7 +102,7 @@ RIOT_API_TFT=your_riot_api_tft_key
 # MAX_PLAYERS_PER_SERVER=30       # /addplayer cap per Discord server
 # RIOT_RATE_LIMIT=100             # Riot requests per window and per key (raise it with a production key)
 # RIOT_RATE_WINDOW_MS=120000
-# RIOT_MIN_TIME_MS=50
+# RIOT_MIN_TIME_MS=70
 ```
 Then build and run the bot (Node.js 24 or later is required):
 ```bash

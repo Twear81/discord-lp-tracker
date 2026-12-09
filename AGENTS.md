@@ -44,7 +44,7 @@ Le fichier `.env` est optionnel : les variables peuvent venir de l'hôte (AMP, D
 
 Optionnels :
 - `TZ` — fuseau des crons et de la fenêtre du récap quotidien. `src/env.ts` le fixe à `Europe/Paris` s'il n'est pas défini.
-- `RIOT_RATE_LIMIT` / `RIOT_RATE_WINDOW_MS` / `RIOT_MIN_TIME_MS` — limites Bottleneck par clé (défaut 100 req / 120 000 ms, 50 ms entre deux requêtes = clé de dev). À relever avec une clé de production.
+- `RIOT_RATE_LIMIT` / `RIOT_RATE_WINDOW_MS` / `RIOT_MIN_TIME_MS` — limites Bottleneck par clé (défaut 100 req / 120 000 ms, 70 ms entre deux requêtes = marge sous les 20 req/s d'une clé de dev). À relever avec une clé de production.
 - `MAX_PLAYERS_PER_SERVER` — plafond de `/addplayer` par serveur (défaut 30), les clés Riot étant partagées par tous les serveurs.
 
 ### Scripts npm
@@ -166,7 +166,7 @@ Deux clients distincts dans `src/riot/config.ts`:
 - `GET_IDS_BY_PUUID` (matchlist): 60 000. La liste demande `MATCH_HISTORY_DEPTH` (10) ids : une seule requête quel que soit `count`, seuls les ids nouveaux déclenchent un appel de détail.
 
 **Rate-limit** via `Bottleneck` (`limitedRequest(key, fn)` wrapper) — **un limiter par clé** (`lol` = RIOT_API, `tft` = RIOT_API_TFT), soit 2 × 100 req / 2 min au total par défaut (surchargeable, cf. variables d'environnement):
-- `minTime: 50ms` (max 20 req/s)
+- `minTime: 70ms` (~14 req/s, marge sous les 20 req/s d'une clé de dev)
 - `reservoir: 100` requêtes par limiter
 - refresh toutes les **120 000ms** (2 min)
 
