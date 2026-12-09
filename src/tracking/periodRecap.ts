@@ -4,7 +4,9 @@ import { getServer, listServers } from '../database/servers';
 import type { Account } from '../database/types';
 import { fetchOutputChannel } from './channels';
 import { ALL_LEAGUE_QUEUES, GameQueueType, isQueueEnabledOnServer, isUnrankedQueue, TFT_QUEUES } from './GameQueueType';
-import { type PeriodQueueRecap, type PlayerRecapStats, sendPeriodRecap } from './recapMessages';
+import { type PeriodQueueRecap, type PlayerRecapStats } from './periodData';
+import { sendMonthlyRecap } from '../presentation/recaps/monthlyRecap';
+import { sendYearlyRecap } from '../presentation/recaps/yearlyRecap';
 import { calculateLeagueStats, calculateTFTStats, describePeriod, getPeriodRange, getTopEntries, type RecapGame, type RecapPeriod, splitTraits } from './recapStats';
 import logger from '../logger/logger';
 
@@ -22,7 +24,7 @@ const queueRecap = <TGame extends RecapGame & { queueType: string }, TStats exte
 		.map(player => ({ player, games: (gamesByPlayer.get(player.id) ?? []).filter(game => game.queueType === queueType) }))
 		.filter(({ games }) => games.length > 0);
 	const entries: PlayerRecapStats<TStats>[] = played
-		.map(({ player, games }) => ({ player, stats: calculate(games) }))
+		.map(({ player, games }) => ({ player, stats: calculate(games), games }))
 		// Without LP (inhouses), the most wins come first.
 		.sort((a, b) => isUnrankedQueue(queueType)
 			? b.stats.wins - a.stats.wins || b.stats.winrate - a.stats.winrate
@@ -67,7 +69,8 @@ const generateRecap = async (period: RecapPeriod, serverId?: string): Promise<vo
 				})),
 			].filter(recap => recap.entries.length > 0);
 			if (recaps.length > 0) {
-				await sendPeriodRecap(channel, recaps, period, server.lang);
+				if (period.kind === 'month') await sendMonthlyRecap(channel, recaps, period, server.lang);
+				else await sendYearlyRecap(channel, recaps, period, server.lang);
 			}
 		} catch (error) {
 			if (serverId) throw error;

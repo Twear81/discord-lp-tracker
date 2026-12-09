@@ -5,6 +5,8 @@ import { getAbsoluteLP, isKnownTier } from './util';
 
 // The fields both game tables share.
 export interface RecapGame {
+	// Riot match id: two tracked players of one match share it.
+	matchId: string;
 	gameEndTimestamp: number;
 	gameDurationSeconds: number;
 	win: boolean;
@@ -58,8 +60,9 @@ export interface CommonRecapStats {
 	// Rank before the first / after the last game of the period that has one.
 	startRank?: PeakRank;
 	endRank?: PeakRank;
-	// Month (1-12) with the highest LP gain — meaningful for a yearly recap.
+	// Months (1-12) with the highest / lowest LP gain — meaningful for a yearly recap.
 	bestMonth?: { month: number; lpGain: number };
+	worstMonth?: { month: number; lpGain: number };
 }
 
 export interface LeagueRecapStats extends CommonRecapStats {
@@ -128,18 +131,30 @@ export const getStartAndEndRanks = (games: RecapGame[]): { startRank?: PeakRank;
 	return { startRank, endRank };
 };
 
-// Local-time month, consistent with the recap date ranges.
-export const getBestMonth = (games: RecapGame[]): { month: number; lpGain: number } | undefined => {
+// LP gained per month that has at least one game (local time, consistent with the recap date ranges).
+const lpByMonth = (games: RecapGame[]): Map<number, number> => {
 	const byMonth = new Map<number, number>();
 	for (const game of games) {
 		const month = new Date(game.gameEndTimestamp).getMonth() + 1;
 		byMonth.set(month, (byMonth.get(month) ?? 0) + (game.lpGain ?? 0));
 	}
+	return byMonth;
+};
+
+export const getBestMonth = (games: RecapGame[]): { month: number; lpGain: number } | undefined => {
 	let best: { month: number; lpGain: number } | undefined;
-	for (const [month, lpGain] of byMonth) {
+	for (const [month, lpGain] of lpByMonth(games)) {
 		if (!best || lpGain > best.lpGain) best = { month, lpGain };
 	}
 	return best;
+};
+
+export const getWorstMonth = (games: RecapGame[]): { month: number; lpGain: number } | undefined => {
+	let worst: { month: number; lpGain: number } | undefined;
+	for (const [month, lpGain] of lpByMonth(games)) {
+		if (!worst || lpGain < worst.lpGain) worst = { month, lpGain };
+	}
+	return worst;
 };
 
 // Most frequent names (most games first, then best winrate), at most `limit`.
@@ -173,6 +188,7 @@ const calculateCommonStats = (games: RecapGame[]): CommonRecapStats => {
 		peakRank: getPeakRank(games),
 		...getStartAndEndRanks(games),
 		bestMonth: getBestMonth(games),
+		worstMonth: getWorstMonth(games),
 	};
 };
 

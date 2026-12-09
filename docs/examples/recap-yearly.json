@@ -1,0 +1,112 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 30932,
+        "components": [
+          {
+            "type": 12,
+            "items": [
+              {
+                "media": {
+                  "url": "attachment://yearly-RANKED_SOLO_5x5-2026.png"
+                },
+                "description": "RÉCAP ANNUEL 2026"
+              }
+            ]
+          },
+          {
+            "type": 10,
+            "content": "**RÉCAP ANNUEL · RANKED SOLO/DUO**\n# +5 LP\n-# 10 parties · 6V – 4D · 60 % · 2 joueurs actifs · 5h 00min"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "👑 Roi de l'ascension — **Alice#EUW** (+50 LP)\n🧟 Le plus accro — **Alice#EUW** (7 parties · 3h 30min)\n🔥 L'inarrêtable — **Alice#EUW** (6)\n🫠 Le mois à oublier — **Bob#EUW** (−45 LP)"
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🧙 Champion du serveur — **Ahri** (7 parties)"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://example.test/ahri.png"
+              },
+              "description": "Ahri"
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🥇 **Alice#EUW** · +50 LP\n-# Or I 60 LP → Or I 90 LP · Pic Platine IV 30 LP\n6V – 1D · 86 % · 7 parties · 3h 30min\n6,0 / 3,0 / 9,0 · 5,00 KDA · Score 7,0 (🥈 Solide) · 7,0 CS/min\nSérie de 6 victoires\nMeilleur mois : Novembre (+50 LP)"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-gold.png"
+              }
+            }
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "Champions favoris : Ahri (7 · 86 %)"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://example.test/ahri.png"
+              },
+              "description": "Ahri"
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "🥈 **Bob#EUW** · −45 LP\n0V – 3D · 0 % · 3 parties · 1h 30min\n20,0 / 1,0 / 9,0 · 29,00 KDA · Score 7,0 (🥈 Solide) · 7,0 CS/min\nMois à oublier : Novembre (−45 LP)"
+          },
+          {
+            "type": 10,
+            "content": "Champions favoris : Zed (3 · 0 %)"
+          }
+        ]
+      },
+      {
+        "type": 17,
+        "accent_color": 13150830,
+        "components": [
+          {
+            "type": 10,
+            "content": "**RÉCAP ANNUEL · 2026**\n5 heures de jeu cumulées, soit 1 jour entier sans dormir.\nLe serveur finit l'année à +5 LP : ça monte, on ne se plaint pas.\n*Rendez-vous l'an prochain, avec un peu plus de chance et un peu moins de ragequits.*"
+          }
+        ]
+      }
+    ]
+  }
+]

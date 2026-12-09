@@ -1,0 +1,67 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 16766720,
+        "components": [
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "**RANKED TFT · EUW**\n## Le Joueur#EUW\n**Top 1**\n# +31 LP\n-# Diamant III 85 LP → Diamant II 11 LP"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://example.test/legend.png"
+              }
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "**Niveau 9 · 3 joueurs éliminés**\n184 dégâts aux joueurs · 12 PO restantes\n38 min 42 s · Round 6-5"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "**Composition principale**\nArcanist · Bastion"
+          },
+          {
+            "type": 10,
+            "content": "**Promotion en Diamant II !**"
+          },
+          {
+            "type": 1,
+            "components": [
+              {
+                "type": 2,
+                "style": 5,
+                "label": "Profil LoLChess",
+                "url": "https://lolchess.gg/profile/euw/Le%20Joueur-EUW"
+              },
+              {
+                "type": 2,
+                "style": 5,
+                "label": "Voir la partie",
+                "url": "https://www.leagueofgraphs.com/tft/match/euw/77"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -17,7 +17,9 @@ import {
 
 const at = (month: number, day: number) => new Date(2026, month - 1, day, 20, 0).getTime();
 
+let matchCounter = 0;
 const game = (overrides: Partial<RecapGame> = {}): RecapGame => ({
+	matchId: `EUW1_${++matchCounter}`,
 	gameEndTimestamp: at(3, 1),
 	gameDurationSeconds: 1800,
 	win: true,

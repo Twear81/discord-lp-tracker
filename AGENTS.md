@@ -14,6 +14,8 @@ Bot Discord qui suit l'historique de parties **League of Legends** et **Teamfigh
 - **node-cron** — tâches planifiées
 - **winston** + **winston-daily-rotate-file** — logs rotatifs
 - **bottleneck** — rate-limit des appels Riot API
+- **Discord Components V2** — tous les messages du bot (notifications, récaps, classement, profil) ; plus aucun embed hors `/list` et `/help`
+- **`@napi-rs/canvas`** — bannière annuelle et courbe de LP dessinées localement (binaires précompilés, rien à compiler) ; polices OFL vendorisées dans `assets/fonts/`
 - Variables d'environnement : `process.loadEnvFile()` natif (`src/env.ts`), plus de `dotenv`
 - Build: **tsup** (`tsup.config.ts`, minify). Dev: **tsx watch**. Lint: **ESLint** flat config + typescript-eslint
 
@@ -60,14 +62,15 @@ src/
 ├── index.ts              # Entry point: ouverture/migration DB, login, handlers Discord, crons, arrêt propre (SIGINT/SIGTERM)
 ├── env.ts                # Chargement de .env + vérif des variables obligatoires (premier import de index.ts)
 ├── client.ts             # Instance Client discord.js partagée (importée par le tracking, jamais index.ts)
-├── paths.ts              # TACTICIAN_FILE_PATH (chemin de tft-tactician.json)
+├── paths.ts              # TACTICIAN_FILE_PATH (tft-tactician.json) + FONTS_DIR (assets/fonts, relatif à src/ ou dist/)
 ├── deploy-commands.ts    # Déploiement global des slash commands via REST
 ├── commands/             # Slash commands (un fichier par commande + index.ts qui les agrège)
 │   ├── init.ts           # /init — setup serveur (channel, toggles, langue)
 │   ├── addPlayer.ts      # /addplayer
 │   ├── deletePlayer.ts   # /deleteplayer
 │   ├── list.ts           # /list
-│   ├── leaderboard.ts    # /leaderboard
+│   ├── leaderboard.ts    # /leaderboard (réponse éphémère V2)
+│   ├── leaderboardScreens.ts # Écrans classement / profil (sert la commande et les interactions de composants)
 │   ├── monthlyRecap.ts   # /monthlyrecap
 │   ├── yearlyRecap.ts    # /yearlyrecap
 │   ├── flexToggle.ts     # /flextoggle
@@ -101,19 +104,29 @@ src/
 │   ├── tracking.ts       # Orchestration: trackPlayers(), initLastDayInfo(), generateRecapOfTheDay()
 │   ├── gameProcessors.ts # leagueGameProcessor + tftGameProcessor + processGameType (par compte, notif vers chaque serveur abonné)
 │   ├── channels.ts       # fetchOutputChannel — salon de sortie d'un serveur (null si supprimé / inaccessible)
-│   ├── gameResultMessage.ts # Message de fin de partie (builders purs + envoi)
-│   ├── recapMessages.ts  # Récaps quotidien / mensuel / annuel : builders purs (awards, lignes joueur) + envoi groupé
-│   ├── messageFormat.ts  # Formats partagés : QUEUE_COLORS, rang traduit, progression de rang (🎉/⬇️), médailles, temps de jeu
-│   ├── embedPages.ts     # Limites Discord : paginateFields / paginateLines / packEmbeds
+│   ├── gameResultMessage.ts # Envoi des notifications : assets DDragon + vue V2 (simple ou groupée)
+│   ├── gameResult.ts     # GameResult (rang, rang précédent, gain de LP — null quand inconnus)
+│   ├── announcements.ts  # Tampon des notifications du cycle : regroupe les joueurs d'une même partie (serveur, jeu, matchId), attente bornée (HOLD_MS)
+│   ├── insights.ts       # Records de rang et séries (jalons 3/5/7/10/15/20, fin de série ≥ 3) calculés depuis les parties sauvegardées
+│   ├── dailyData.ts / periodData.ts / leaderboardData.ts # Données pures des récaps (quotidien, mensuel/annuel + awards) et du classement / profil
+│   ├── embedPages.ts     # paginateLines — pour /list uniquement
 │   ├── periodRecap.ts    # Récaps mensuel + annuel (generateMonthlyRecap / generateYearlyRecap)
-│   ├── recapStats.ts     # Stats pures des récaps (moyennes, meilleur rang, série, meilleur mois, top champions/traits, plages de dates)
+│   ├── recapStats.ts     # Stats pures des récaps (moyennes, meilleur rang, série, meilleur/pire mois, top champions/traits, plages de dates)
 │   ├── lock.ts           # runExclusive / whenIdle — sérialise tracking, reset quotidien, purge et pre-run
 │   ├── purge.ts          # purgeOldGames (cleanup > 24 mois)
 │   ├── util.ts           # isTimestampInRecapRange et autres helpers
 │   ├── rank.ts           # Tri par rang + parseRankEntries (entrées League-V4 / TFT-League → RankValue)
 │   └── GameQueueType.ts  # enum GameQueueType + LEAGUE_QUEUES (classées) / ALL_LEAGUE_QUEUES (+ INHOUSE) / TFT_QUEUES + isUnrankedQueue + isQueueEnabledOnServer (toggles Flex/TFT/Inhouse)
+├── presentation/         # Tout ce qui est affiché (Components V2) — aucune logique de suivi
+│   ├── components/       # v2.ts (briques), limits.ts (40 composants / 4000 caractères / 10 fichiers), pack.ts (packPlans : découpe en conteneurs/messages sans perdre de stat), split.ts, send.ts
+│   ├── notifications/    # leagueMatch / tftMatch (carte d'une partie), grouped (plusieurs joueurs d'une même partie), shared (LP, progression, records, citations)
+│   ├── recaps/           # dailyRecap, monthlyRecap, yearlyRecap (+ periodCommon, names)
+│   ├── leaderboard/      # ids (custom_id des composants), leaderboardView, profileView
+│   ├── images/           # fonts, yearBanner (1200×360), lpChart (960×420) — renvoient null si le rendu échoue
+│   ├── colors.ts / formatting.ts / links.ts / inspect.ts (relecture des messages pour les tests + export des exemples)
 ├── translation/
-│   └── translation.ts    # getTranslations(lang) → GameTranslations (FR + EN)
+│   ├── translation.ts    # getTranslations(lang) → GameTranslations (FR + EN) : commandes, noms de tier/queue, récap
+│   └── ui.ts             # Textes des messages V2 (`t.ui`) : notifications, récaps, classement, profil
 ├── logger/
 │   └── logger.ts         # Instance winston (Console + DailyRotateFile)
 ├── error/
@@ -236,8 +249,11 @@ Toutes les commandes sont limitées aux serveurs (`setContexts(InteractionContex
 - **Une commande = un fichier** exportant `data` (`SlashCommandBuilder`) et `execute(interaction)`, puis agrégé dans `commands/index.ts` sous la map `commands`.
 - **Accès base** : uniquement via les modules `src/database/*` (pas de SQL ailleurs). Ils sont **synchrones** : pas d'`await` devant.
 - **Erreurs typées** via `AppError` + `ErrorTypes` (`src/error/error.ts`). On attrape généralement dans la couche appelante et on log via `logger.error(...)`. Côté slash commands, le `catch` délègue à `replyCommandError(interaction, error, fallback, knownErrors)` (`commands/commandError.ts`) qui mappe les `AppError` connues (dont `SERVER_NOT_INITIALIZE`) et répond quel que soit l'état de l'interaction (fresh / deferred / replied).
-- **Messages de fin de partie** : `buildLeagueGameResultMessage` / `buildTFTGameResultMessage` (`tracking/gameResultMessage.ts`) sont purs (testés) et renvoient une ligne `content` (aperçu des notifications) + l'embed ; les `send*GameResultMessage` ne font que récupérer les assets DDragon et envoyer, avec `allowedMentions: { parse: [] }`. `GameResult.rank` / `lpChange` valent `null` quand inconnus (placements) : jamais de « +0 LP » inventé. Les messages custom (`riot/customMessages.ts`) ferment l'embed dans un dernier champ, une citation par ligne ; les règles sont **listées par priorité** et seules les `MAX_CUSTOM_MESSAGES` (3) premières qui matchent sont gardées — placer une nouvelle règle à son rang d'importance.
-- **Récaps** (`tracking/recapMessages.ts`) : un embed par queue (paginé au-delà des limites), regroupés en **un minimum de messages** (`packEmbeds` : 10 embeds / 6000 caractères par message). Le quotidien lit les compteurs `queue_ranks` + les parties de la fenêtre (`getEndingRecapRangeStart` : le cron de 6h33 couvre la veille) ; mensuel/annuel ouvrent sur des **awards** (≥ 2 joueurs ; winrate / KDA / placement moyen exigent `minGamesForAward` : 5 parties par mois, 20 par an). Rangs via `formatRankLine` / `formatRankProgression` (`messageFormat.ts`), jamais le tier brut.
+- **Components V2** : un message V2 n'a ni `content` ni embeds (`MessageFlags.IsComponentsV2`) — pas d'aperçu texte dans les notifications push. Limites : 40 composants (imbriqués compris), 4000 caractères de TextDisplay cumulés, 10 fichiers. Tout message qui grandit avec le nombre de joueurs passe par `packPlans` (`presentation/components/pack.ts`) qui coupe entre les blocs, jamais à travers, et ne supprime aucune stat. Les builders de vues sont **purs** (testés avec `inspect.ts`) ; seuls `send*` touchent Discord, avec `allowedMentions: { parse: [] }` (les Riot ID sont de la saisie utilisateur : `safeRiotId` échappe le markdown).
+- **Notifications** : ligne `**RANKED SOLO/DUO · EUW**`, `## Riot#ID`, résultat, `# +26 LP`, `-# progression` (texte, sans emoji ni emblème), portrait du champion en vignette ; vert = victoire, rouge = défaite ; TFT doré (Top 1) / vert (Top 4) / rouge. `GameResult.rank` / `lpChange` valent `null` quand inconnus : **jamais de « +0 LP » inventé**. Les messages custom (`riot/customMessages.ts`) sont **listés par priorité**, seules les `MAX_CUSTOM_MESSAGES` (3) premières qui matchent sont gardées. Records et séries (`tracking/insights.ts`) : « depuis le début du suivi », 2 lignes max.
+- **Notifications groupées** : `processGameType` ne poste plus tout de suite, il empile dans `announcements.ts` ; en fin de cycle, une partie suivie par plusieurs joueurs du même serveur part en **un seul message** (`presentation/notifications/grouped.ts`). Victoire/défaite d'équipe si tous du même côté, « Équipes adverses » sinon (inhouse), pas de résultat collectif en TFT. Un joueur dont le rang Riot est en retard retient ses coéquipiers au plus `HOLD_MS` (10 min) ; un joueur ne double jamais sa propre chronologie ; `flushAllAnnouncements` à l'arrêt (les parties sont déjà sauvegardées).
+- **Récaps** (`presentation/recaps/*`, données dans `tracking/dailyData.ts` / `periodData.ts`) : un bloc par queue, **un minimum de messages**. Le quotidien lit les compteurs `queue_ranks` + les parties de la fenêtre (`getEndingRecapRangeStart` : le cron de 6h33 couvre la veille), carrés 🟩🟥 limités à `MAX_SQUARES` (20) avec compteur « +N ». Mensuel/annuel ouvrent sur des **awards** (≥ 2 joueurs ; winrate / KDA / placement moyen exigent `minGamesForAward` : 5 parties par mois, 20 par an). Les stats collectives distinguent **parties uniques** (matchId distincts) et **participations** ; les LP ne sont **jamais additionnés entre queues**. L'annuel ajoute une bannière (`images/yearBanner.ts`, fichier joint) et une conclusion. Rangs via `formatRankLine` / `formatRankProgression` (`presentation/formatting.ts`), jamais le tier brut.
+- **Classement & profil** (`commands/leaderboardScreens.ts`, `presentation/leaderboard/*`) : réponse éphémère V2 ; l'état voyage dans les `custom_id` (`lb:q`, `lb:pg:<queue>:<page>`, `lb:pl:<queue>:<page>`, `lb:back:<queue>:<page>`) — pas de session. `index.ts` route les composants `isLeaderboardId` vers `handleLeaderboardComponent` (`deferUpdate` puis `editReply` qui remplace le contenu). Le joueur choisi doit appartenir au serveur de l'interaction. Le profil dessine la courbe de LP des 30 derniers jours (`images/lpChart.ts`) depuis `league_games` / `tft_games` : la ligne est **coupée** quand le rang avant la game N+1 ≠ le rang après la game N. Pas de commande `/profile`.
 - **Réponses éphémères** (`MessageFlags.Ephemeral`) sur les erreurs d'interaction et l'embed `/help`.
 - **Channel de sortie** = `servers.channelId`, récupéré via `fetchOutputChannel` — c'est là que partent les embeds de fin de partie, récap quotidien et récaps mensuel/annuel.
 - **GuildDelete** → nettoyage complet (players + server). Pas besoin de gérer manuellement.
@@ -264,6 +280,10 @@ Pour vérifier le runtime manuellement: `npm run dev` (hot-reload) ou `npm start
 Conteneur Node qui lance `npm install`, `npm run build` puis `npm start` dans le dossier du repo. Il **faut Node 24** dans l'instance AMP. Les fichiers runtime (`database.sqlite*`, sauvegardes, `logs/`, `tft-tactician.json`) vivent dans ce dossier. Plus aucune dépendance native : rien à compiler à l'installation.
 
 ## Gotchas
+
+- **Images locales** (`@napi-rs/canvas`) : `FONTS_DIR` = `assets/fonts` relatif à `src/` ou `dist/` (profondeur identique, d'où `path.resolve(__dirname, '../assets/fonts')`) — le dossier `assets/` doit être déployé avec le build. Le module natif reste **externe** au bundle tsup (dépendance, pas devDependency). Sans police ou si le rendu échoue, les fonctions renvoient `null` et le message part sans image.
+- **TFT Double Up** : `win = placement <= 4` (convention historique conservée) ; les séries et awards « victoire » en héritent.
+- **Exemples de payloads** : `EXPORT_EXAMPLES=1 npx vitest run` régénère `docs/examples/` (JSON V2 + PNG) depuis les fixtures des tests.
 
 - **Inhouses** (`GameQueueType.INHOUSE`, `queueId 3130`) : parties personnalisées créées avec un **code de tournoi** (DPM…), renvoyées par match-v5 comme les autres. Les parties personnalisées sans code ne le sont pas (invisibles). **Aucun rang** (`isUnrankedQueue`) : pas d'appel League-V4, `lpGain` NULL, pas de ligne LP/rang dans les messages, tri des récaps par victoires, absentes de `/leaderboard`. Toujours sauvegardées (comme la Flex), affichées seulement là où `inhouseToggle` est actif. Impossible de distinguer DPM d'un autre organisateur à code de tournoi, et le classement inhouse de DPM n'est pas accessible (site fermé aux accès automatisés, pas d'API).
 

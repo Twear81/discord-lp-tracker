@@ -1,0 +1,71 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 30932,
+        "components": [
+          {
+            "type": 10,
+            "content": "**RÉCAP MENSUEL · RANKED SOLO/DUO**\n## Novembre 2026\n# +5 LP\n-# 10 parties · 6V – 4D · 60 % · 2 joueurs actifs · 5h 00min"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "🏆 Plus gros gain — **Alice#EUW** (+50 LP)\n🎯 Meilleur winrate — **Alice#EUW** (86 % · 7 parties)\n⚔️ Meilleur KDA — **Alice#EUW** (5,00)\n⏱️ Plus gros grinder — **Alice#EUW** (7 parties · 3h 30min)\n🔥 Plus longue série — **Alice#EUW** (6)"
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🧙 Champion du serveur — **Ahri** (7 parties)"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://example.test/ahri.png"
+              },
+              "description": "Ahri"
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🥇 **Alice#EUW** · +50 LP\n-# Or I 60 LP → Or I 90 LP · Pic Platine IV 30 LP\n6V – 1D · 86 % · 7 parties · 3h 30min\n6,0 / 3,0 / 9,0 · 5,00 KDA · Score 7,0 (🥈 Solide) · 7,0 CS/min\nSérie de 6 victoires\nChampions favoris : Ahri (7 · 86 %)"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-gold.png"
+              }
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "🥈 **Bob#EUW** · −45 LP\n0V – 3D · 0 % · 3 parties · 1h 30min\n20,0 / 1,0 / 9,0 · 29,00 KDA · Score 7,0 (🥈 Solide) · 7,0 CS/min\nChampions favoris : Zed (3 · 0 %)"
+          }
+        ]
+      }
+    ]
+  }
+]

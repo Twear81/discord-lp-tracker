@@ -23,15 +23,22 @@ The bot is built using:
 - **node-cron** — scheduled jobs
 - **bottleneck** — per-key rate-limiting on Riot API calls
 - **winston** + **winston-daily-rotate-file** — rotating logs
+- **[@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)** — yearly banner and LP chart drawn locally (prebuilt binaries, nothing to compile); the fonts (Inter, Cinzel, SIL OFL) ship in `assets/fonts/`
 
 ## 🚀 Features
-- ✅ Real-time match tracking (SoloQ, Flex, Clash, Ranked 5v5, TFT)
-- ✅ Daily performance recap for tracked players
-- ✅ Monthly recap (automatic on the 1st of each month or manual)
-- ✅ Yearly recap with peak rank, best win streak, best month and favorite champions / traits (automatic on January 1st or manual)
-- ✅ Leaderboard support
-- ✅ Toggle tracking per game mode (Flex / TFT)
+All messages use **Discord Components V2** (cards with a coloured accent, thumbnails, link buttons).
+
+- ✅ Real-time match tracking (SoloQ, Flex, Clash, Ranked 5v5, TFT, TFT Double Up, Inhouse)
+- ✅ End-of-game cards: result and LP up front, rank progression, stats, promotion / demotion, records and streaks "since tracking began", custom remarks
+- ✅ **Grouped cards**: friends of the same game on a server share one message (team victory / defeat, opposing teams, TFT by placement)
+- ✅ Daily recap per queue: collective summary, awards, 🟩🟥 squares of the day, per-player rank progression
+- ✅ Monthly recap: summary, awards and one block per player (rank emblem, winrate, KDA, favorites)
+- ✅ Yearly recap: locally drawn banner, awards with funny names, complete player summaries, a closing line (split over as many messages as needed)
+- ✅ Interactive leaderboard (ephemeral): queue select, pagination, top 3 highlighted, 30-day progression; pick a player to open their **profile** with a dark LP chart drawn from the saved games
+- ✅ Toggle tracking per game mode (Flex / TFT / Inhouse)
 - ✅ Multilingual: English & French
+
+Sample payloads (JSON and images) are in [`docs/examples`](docs/examples); regenerate them with `EXPORT_EXAMPLES=1 npx vitest run`. Paste a JSON file in a Components V2 previewer to see it.
 
 ## 📌 Bot Usage Guide
 Welcome! Here are the commands to use the bot properly:
@@ -47,7 +54,7 @@ Welcome! Here are the commands to use the bot properly:
 ### 🔹 Player Management
 - `/deleteplayer player:<name#tag>` : Removes a player from the list (with autocompletion).
 - `/list` : Displays the list of tracked players.
-- `/leaderboard` : Shows the general ranking of players.
+- `/leaderboard` : Interactive ranking of the players (queue select, pages, player profile with an LP chart).
 
 ### 🔹 Monthly Recap
 - `/monthlyrecap month:<month> year:<year>` : Manually generates a monthly recap for players.
@@ -58,9 +65,10 @@ Welcome! Here are the commands to use the bot properly:
 - 📢 On January 1st, the bot automatically sends the recap of the past year.
 
 ### 🔹 Daily Recap
-📢 Every morning, the bot sends a performance summary:
-- Wins / Losses 🎉💀
-- LP gained / lost 📈📉
+📢 Every morning, the bot sends one card per queue:
+- LP of the day, games, wins / losses, active players
+- 🏆 Player of the day / 🥶 Tough day
+- Per player: rank progression, promotion / demotion, 🟩🟥 squares
 
 ### 🔹 Language Selection
 - `/language` : Switch the bot's language between English and French. 🌍

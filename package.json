@@ -24,6 +24,7 @@
     "minimatch": "^11.0.4"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "bottleneck": "^2.19.5",
     "discord.js": "^14.25.1",
     "node-cron": "^4.2.1",

@@ -1,0 +1,137 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 30932,
+        "components": [
+          {
+            "type": 10,
+            "content": "**CLASSEMENT · RANKED SOLO/DUO**\n## Classement\n-# 4 joueurs classés"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🥇 **Alice#EUW** · Diamant II 40 LP\n-# +30 LP sur 30 jours · 2V – 1D"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-diamond.png"
+              },
+              "description": "DIAMOND"
+            }
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🥈 **Bob#EUW** · Diamant IV 10 LP"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-diamond.png"
+              },
+              "description": "DIAMOND"
+            }
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "🥉 **Carol#EUW** · Platine I 75 LP"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-platinum.png"
+              },
+              "description": "PLATINUM"
+            }
+          },
+          {
+            "type": 10,
+            "content": "#4 **Dave#EUW** · Or II 20 LP"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 1,
+            "components": [
+              {
+                "type": 3,
+                "custom_id": "lb:pl:RANKED_SOLO_5x5:0",
+                "placeholder": "Voir le profil d'un joueur",
+                "options": [
+                  {
+                    "label": "Alice#EUW",
+                    "description": "Diamant II 40 LP",
+                    "value": "1"
+                  },
+                  {
+                    "label": "Bob#EUW",
+                    "description": "Diamant IV 10 LP",
+                    "value": "2"
+                  },
+                  {
+                    "label": "Carol#EUW",
+                    "description": "Platine I 75 LP",
+                    "value": "3"
+                  },
+                  {
+                    "label": "Dave#EUW",
+                    "description": "Or II 20 LP",
+                    "value": "4"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": 1,
+            "components": [
+              {
+                "type": 2,
+                "custom_id": "lb:pg:RANKED_SOLO_5x5:0",
+                "label": "◀ Précédent",
+                "style": 2,
+                "disabled": true
+              },
+              {
+                "type": 2,
+                "custom_id": "lb:noop",
+                "label": "Page 1 / 1",
+                "style": 2,
+                "disabled": true
+              },
+              {
+                "type": 2,
+                "custom_id": "lb:pg:RANKED_SOLO_5x5:0",
+                "label": "Suivant ▶",
+                "style": 2,
+                "disabled": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

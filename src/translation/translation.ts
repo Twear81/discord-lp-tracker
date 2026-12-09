@@ -1,30 +1,7 @@
 import { GameQueueType } from "../tracking/GameQueueType";
-
-// Emoji par tier, partagé par les implémentations fr/en de leaderboard.playerLine.
-export const rankEmojis: Record<string, string> = {
-    "IRON": "⬛",
-    "BRONZE": "🟫",
-    "SILVER": "⬜",
-    "GOLD": "🟨",
-    "PLATINUM": "🟩",
-    "EMERALD": "💚",
-    "DIAMOND": "🔷",
-    "MASTER": "🟣",
-    "GRANDMASTER": "🔴",
-    "CHALLENGER": "👑"
-};
-
-const ordinalSuffixEn = (n: number): string => {
-    const j = n % 10, k = n % 100;
-    if (j === 1 && k !== 11) return "st";
-    if (j === 2 && k !== 12) return "nd";
-    if (j === 3 && k !== 13) return "rd";
-    return "th";
-};
+import { type UiTranslations, uiEn, uiFr } from "./ui";
 
 export interface LeaderboardTranslations {
-    description: string;
-    playerLine: (index: number, name: string, tag: string, region: string, rank: string, tier: string, lp: number) => string;
     total: (count: number) => string;
     noPlayers: string;
 }
@@ -85,7 +62,6 @@ export interface RecapTranslations {
     peak: string;
     streak: (count: number) => string;
     avgPlacement: string;
-    level: string;
     bestMonth: string;
     awards: {
         playerOfTheDay: string;
@@ -107,33 +83,14 @@ export interface GameTranslations {
     tierNames: Record<string, string>;
     queueNames: Record<GameQueueType, string>;
     // Ligne texte au-dessus de l'embed de fin de partie (aperçu des notifications).
-    gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) => string;
-    recapTitles: Record<GameQueueType, string>;
-    monthlyRecapTitles: Record<GameQueueType, string>;
-    yearlyRecapTitles: Record<GameQueueType, string>;
     league: string;
     unranked: string;
-    win: string;
-    loss: string;
 
     // League of Legends
-    kda: string;
-    time: string;
-    score: string;
-    csPerMin: string;
-    damage: string;
-    visionPerMin: string;
 
     // Teamfight Tactics (TFT)
-    placementLabel: (placement: number) => string;
-    level: string;
-    round: string;
-    eliminated: string;
-    mainTraits: string;
-    goldLeft: string;
 
     // Commandes (/leaderboard, /list, /monthlyrecap)
-    leaderboardTitles: Record<GameQueueType, string>;
     leaderboard: LeaderboardTranslations;
     list: ListTranslations;
     monthlyRecapCommand: MonthlyRecapCommandTranslations;
@@ -144,6 +101,9 @@ export interface GameTranslations {
     // Récaps quotidien / mensuel / annuel
     monthNames: readonly string[];
     recap: RecapTranslations;
+
+    // Messages Components V2
+    ui: UiTranslations;
 }
 
 const allTranslations = {
@@ -162,70 +122,15 @@ const allTranslations = {
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "TFT Double Classé",
             [GameQueueType.INHOUSE]: "Inhouse",
         },
-        gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
-            `**${riotId}** — ${outcome} en ${queue}${lp ? ` (${lp})` : ""}`,
-        recapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "📈 Récap quotidien SoloQ",
-            [GameQueueType.RANKED_FLEX_SR]: "📈 Récap quotidien Flex",
-            [GameQueueType.RANKED_CLASH]: "📈 Récap quotidien Clash",
-            [GameQueueType.RANKED_5v5]: "📈 Récap quotidien 5v5",
-            [GameQueueType.RANKED_TFT]: "📈 Récap quotidien TFT",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 Récap quotidien TFT Double",
-            [GameQueueType.INHOUSE]: "🏠 Récap quotidien Inhouse",
-        },
-        monthlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "📅 Récap mensuel SoloQ",
-            [GameQueueType.RANKED_FLEX_SR]: "📅 Récap mensuel Flex",
-            [GameQueueType.RANKED_CLASH]: "📅 Récap mensuel Clash",
-            [GameQueueType.RANKED_5v5]: "📅 Récap mensuel 5v5",
-            [GameQueueType.RANKED_TFT]: "📅 Récap mensuel TFT",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 Récap mensuel TFT Double",
-            [GameQueueType.INHOUSE]: "🏠 Récap mensuel Inhouse",
-        },
-        yearlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "🎆 Récap annuel SoloQ",
-            [GameQueueType.RANKED_FLEX_SR]: "🎆 Récap annuel Flex",
-            [GameQueueType.RANKED_CLASH]: "🎆 Récap annuel Clash",
-            [GameQueueType.RANKED_5v5]: "🎆 Récap annuel 5v5",
-            [GameQueueType.RANKED_TFT]: "🎆 Récap annuel TFT",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 Récap annuel TFT Double",
-            [GameQueueType.INHOUSE]: "🏠 Récap annuel Inhouse",
-        },
         league: "LP",
         unranked: "Non classé",
-        win: "Victoire",
-        loss: "Défaite",
 
         // LoL (avec les emojis)
-        kda: "⚔️ KDA",
-        time: "⏱️ Durée",
-        score: "⭐ Score",
-        csPerMin: "🌾 CS/m",
-        damage: "💥 Dégâts",
-        visionPerMin: "👁️ Vision/m",
 
         // TFT (avec les emojis)
-        placementLabel: (placement: number) => `${placement}${placement === 1 ? "re" : "e"} place`,
-        level: "🌟 Niveau",
-        round: "⏳ Round",
-        eliminated: "💀 Joueurs Éliminés",
-        mainTraits: "✨ Traits Principaux",
-        goldLeft: "💰 Or Restant",
 
         // Commandes
-        leaderboardTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "🏆 Classement SoloQ",
-            [GameQueueType.RANKED_FLEX_SR]: "🏆 Classement FlexQ",
-            [GameQueueType.RANKED_CLASH]: "🏆 Classement Clash",
-            [GameQueueType.RANKED_5v5]: "🏆 Classement 5v5",
-            [GameQueueType.RANKED_TFT]: "🏆 Classement TFT",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🏆 Classement TFT Double",
-            [GameQueueType.INHOUSE]: "🏆 Classement Inhouse",
-        },
         leaderboard: {
-            description: "Voici les joueurs classés du plus fort au plus faible :",
-            playerLine: (index: number, name: string, tag: string, region: string, rank: string, tier: string, lp: number) =>
-                `**#${index}** **${name}#${tag}**\n🌍 **Région:** ${region} |  **Rang:** ${rankEmojis[tier] || "🏅"} ${tier} ${rank} | 🔥 **LP:** ${lp}`,
             total: (count: number) => `Total: ${count} joueur(s) classés`,
             noPlayers: "📭 Aucun joueur classé pour le moment !",
         },
@@ -331,6 +236,7 @@ const allTranslations = {
                 serverTrait: "✨ Trait du serveur",
             },
         },
+        ui: uiFr,
     },
 
     en: {
@@ -348,70 +254,15 @@ const allTranslations = {
             [GameQueueType.RANKED_TFT_DOUBLE_UP]: "Ranked TFT Double Up",
             [GameQueueType.INHOUSE]: "Inhouse",
         },
-        gameSummary: (riotId: string, outcome: string, queue: string, lp: string | null) =>
-            `**${riotId}** — ${outcome} in ${queue}${lp ? ` (${lp})` : ""}`,
-        recapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "📈 SoloQ daily recap",
-            [GameQueueType.RANKED_FLEX_SR]: "📈 Flex daily recap",
-            [GameQueueType.RANKED_CLASH]: "📈 Clash daily recap",
-            [GameQueueType.RANKED_5v5]: "📈 5v5 daily recap",
-            [GameQueueType.RANKED_TFT]: "📈 TFT daily recap",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📈 TFT Double daily recap",
-            [GameQueueType.INHOUSE]: "🏠 Inhouse daily recap",
-        },
-        monthlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "📅 SoloQ monthly recap",
-            [GameQueueType.RANKED_FLEX_SR]: "📅 Flex monthly recap",
-            [GameQueueType.RANKED_CLASH]: "📅 Clash monthly recap",
-            [GameQueueType.RANKED_5v5]: "📅 5v5 monthly recap",
-            [GameQueueType.RANKED_TFT]: "📅 TFT monthly recap",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "📅 TFT Double monthly recap",
-            [GameQueueType.INHOUSE]: "🏠 Inhouse monthly recap",
-        },
-        yearlyRecapTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "🎆 SoloQ yearly recap",
-            [GameQueueType.RANKED_FLEX_SR]: "🎆 Flex yearly recap",
-            [GameQueueType.RANKED_CLASH]: "🎆 Clash yearly recap",
-            [GameQueueType.RANKED_5v5]: "🎆 5v5 yearly recap",
-            [GameQueueType.RANKED_TFT]: "🎆 TFT yearly recap",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🎆 TFT Double yearly recap",
-            [GameQueueType.INHOUSE]: "🏠 Inhouse yearly recap",
-        },
         league: "LP",
         unranked: "Unranked",
-        win: "Victory",
-        loss: "Defeat",
 
         // LoL (with emojis)
-        kda: "⚔️ KDA",
-        time: "⏱️ Duration",
-        score: "⭐ Score",
-        csPerMin: "🌾 CS/m",
-        damage: "💥 Damage",
-        visionPerMin: "👁️ Vision/m",
 
         // TFT (with emojis)
-        placementLabel: (placement: number) => `${placement}${ordinalSuffixEn(placement)} place`,
-        level: "🌟 Level",
-        round: "⏳ Round",
-        eliminated: "💀 Players Eliminated",
-        mainTraits: "✨ Main Traits",
-        goldLeft: "💰 Gold Left",
 
         // Commands
-        leaderboardTitles: {
-            [GameQueueType.RANKED_SOLO_5x5]: "🏆 SoloQ Leaderboard",
-            [GameQueueType.RANKED_FLEX_SR]: "🏆 FlexQ Leaderboard",
-            [GameQueueType.RANKED_CLASH]: "🏆 Clash Leaderboard",
-            [GameQueueType.RANKED_5v5]: "🏆 5v5 Leaderboard",
-            [GameQueueType.RANKED_TFT]: "🏆 TFT Leaderboard",
-            [GameQueueType.RANKED_TFT_DOUBLE_UP]: "🏆 TFT Double Leaderboard",
-            [GameQueueType.INHOUSE]: "🏆 Inhouse Leaderboard",
-        },
         leaderboard: {
-            description: "Here are the players ranked from strongest to weakest:",
-            playerLine: (index: number, name: string, tag: string, region: string, rank: string, tier: string, lp: number) =>
-                `**#${index}** **${name}#${tag}**\n🌍 **Region:** ${region} | **Rank:** ${rankEmojis[tier] || "🏅"} ${tier} ${rank} | 🔥 **LP:** ${lp}`,
             total: (count: number) => `Total: ${count} ranked players`,
             noPlayers: "📭 No ranked players at the moment!",
         },
@@ -517,6 +368,7 @@ const allTranslations = {
                 serverTrait: "✨ Server's trait",
             },
         },
+        ui: uiEn,
     },
 } as const; // Utilisation de 'as const' pour TypeScript pour des types stricts
 

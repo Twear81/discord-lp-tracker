@@ -1,0 +1,85 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 30932,
+        "components": [
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "**PROFIL · RANKED SOLO/DUO**\n## Alice#EUW\n# Diamant II 40 LP\n-# +30 LP sur 30 jours"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-diamond.png"
+              },
+              "description": "DIAMOND"
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "3 parties · 2V – 1D · 67 % · 1h 30min\nMeilleur rang (30 jours) : Diamant II 40 LP\nKDA moyen : 7,0 / 3,0 / 5,0 · 4,00 KDA"
+          },
+          {
+            "type": 9,
+            "components": [
+              {
+                "type": 10,
+                "content": "**Champion favori**\nAhri · 3 parties · 67 %"
+              }
+            ],
+            "accessory": {
+              "type": 11,
+              "media": {
+                "url": "https://example.test/Ahri.png"
+              },
+              "description": "Ahri"
+            }
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "**Évolution des LP · 30 jours**"
+          },
+          {
+            "type": 12,
+            "items": [
+              {
+                "media": {
+                  "url": "attachment://lp-chart.png"
+                },
+                "description": "Courbe des LP sur 30 jours"
+              }
+            ]
+          },
+          {
+            "type": 1,
+            "components": [
+              {
+                "type": 2,
+                "custom_id": "lb:back:RANKED_SOLO_5x5:0",
+                "label": "◀ Retour au classement",
+                "style": 2
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

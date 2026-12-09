@@ -8,13 +8,16 @@ import { type CacheType, type ChatInputCommandInteraction, Events, type Guild } 
 import cron from "node-cron";
 import { client } from "./client";
 import { commands } from "./commands";
+import { handleLeaderboardComponent } from "./commands/leaderboard";
 import { getCommandLang, replyCommandError } from "./commands/commandError";
 import { closeDatabase, openDatabase } from "./database/db";
 import { migrateDatabase } from "./database/migrations";
 import { deleteServer } from "./database/servers";
 import { deployCommands } from "./deploy-commands";
 import logger from "./logger/logger";
+import { isLeaderboardId } from "./presentation/leaderboard/ids";
 import { updateTacticianFile } from "./riot/tactician";
+import { flushAllAnnouncements } from "./tracking/announcements";
 import { runExclusive, whenIdle } from "./tracking/lock";
 import { generateMonthlyRecap, generateYearlyRecap } from "./tracking/periodRecap";
 import { purgeOldGames } from "./tracking/purge";
@@ -142,6 +145,10 @@ client.on(Events.InteractionCreate, (interaction) => {
 			}
 			return;
 		}
+		if (interaction.isMessageComponent() && isLeaderboardId(interaction.customId)) {
+			await handleLeaderboardComponent(interaction);
+			return;
+		}
 		if (!interaction.isChatInputCommand()) {
 			logger.warn(`Ignoring non-command interaction (type ${interaction.type}).`);
 			return;
@@ -173,6 +180,8 @@ const shutdown = async (exitCode: number): Promise<void> => {
 		await task.stop();
 	}
 	await Promise.race([whenIdle(), sleep(SHUTDOWN_GRACE_MS)]);
+	// Notifications held for a teammate's rank update go out now: their games are saved.
+	await Promise.race([flushAllAnnouncements(), sleep(SHUTDOWN_GRACE_MS)]);
 	await client.destroy();
 	closeDatabase();
 	logger.info('👋 Bot stopped.');

@@ -9,7 +9,8 @@ import { fetchOutputChannel } from './channels';
 import { GameQueueType, isQueueEnabledOnServer, LEAGUE_QUEUES, TFT_QUEUES } from './GameQueueType';
 import { leagueGameProcessor, processGameType, tftGameProcessor, type TrackedAccount } from './gameProcessors';
 import { parseRankEntries, type RankEntry } from './rank';
-import { type DailyQueueRecap, generateDailyPlayerRecaps, isTFTQueue, sendDailyRecap } from './recapMessages';
+import { type DailyQueueRecap, generateDailyPlayerRecaps, isTFTQueue } from './dailyData';
+import { sendDailyRecap } from '../presentation/recaps/dailyRecap';
 import { getEndingRecapRangeStart, isTimestampInRecapRange } from './util';
 
 const listTracked = (): TrackedAccount[] => {

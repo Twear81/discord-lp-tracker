@@ -1,15 +1,19 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags, InteractionContextType } from 'discord.js';
-import { listAccountsOfServer } from '../database/accounts';
-import { listQueueRanksOfServer } from '../database/ranks';
-import { getServer } from '../database/servers';
-import type { Account, QueueRank } from '../database/types';
-import { getCommandLang, replyCommandError } from './commandError';
-import { GameQueueType } from '../tracking/GameQueueType';
-import { sortPlayersByRank } from '../tracking/rank';
-import { QUEUE_COLORS } from '../tracking/messageFormat';
-import { EMBED_LIMITS, paginateLines } from '../tracking/embedPages';
-import { GameTranslations, getTranslations } from '../translation/translation';
+import {
+	type ChatInputCommandInteraction,
+	InteractionContextType,
+	type MessageComponentInteraction,
+	MessageFlags,
+	SlashCommandBuilder,
+} from 'discord.js';
+import { AppError } from '../error/error';
 import logger from '../logger/logger';
+import type { MessageView } from '../presentation/components/v2';
+import { V2_FLAGS } from '../presentation/components/v2';
+import { parseLeaderboardId } from '../presentation/leaderboard/ids';
+import { isGameQueueType, isUnrankedQueue } from '../tracking/GameQueueType';
+import { getTranslations } from '../translation/translation';
+import { getCommandLang, replyCommandError } from './commandError';
+import { leaderboardScreen, profileScreen } from './leaderboardScreens';
 
 export const data = new SlashCommandBuilder()
 	.setName('leaderboard')
@@ -20,68 +24,50 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 	const serverId = interaction.guildId as string;
 	const t = getTranslations(getCommandLang(serverId));
 	try {
-		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-		const serverInfo = getServer(serverId);
-
-		// SoloQ goes last so it ends up closest to the input box.
-		const queueTypes: GameQueueType[] = [
-			...(serverInfo.flexToggle ? [GameQueueType.RANKED_FLEX_SR] : []),
-			GameQueueType.RANKED_CLASH,
-			GameQueueType.RANKED_5v5,
-			...(serverInfo.tftToggle ? [GameQueueType.RANKED_TFT, GameQueueType.RANKED_TFT_DOUBLE_UP] : []),
-			GameQueueType.RANKED_SOLO_5x5,
-		];
-
-		const players = listAccountsOfServer(serverId);
-		const rankings = queueTypes.map(queueType => ({
-			queueType,
-			ranked: sortPlayersByRank(listQueueRanksOfServer(serverId, queueType)),
-		}));
-
-		// Queues nobody is ranked in are skipped instead of each printing "no players".
-		const embeds = rankings.flatMap(({ queueType, ranked }) => buildLeaderboardEmbeds(t, players, ranked, queueType));
-		if (embeds.length === 0) {
-			await interaction.editReply({ content: t.leaderboard.noPlayers });
-			return;
-		}
-
-		// One message per embed: Discord caps the combined size of a message's
-		// embeds at 6000 characters, which a few full leaderboards can exceed.
-		// A long leaderboard is itself split over several embeds.
-		const [first, ...rest] = embeds;
-		await interaction.editReply({ embeds: [first] });
-		for (const embed of rest) {
-			await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
-		}
+		const view = leaderboardScreen(serverId, undefined, 0);
+		await interaction.reply({ components: view.components, flags: V2_FLAGS | MessageFlags.Ephemeral });
 		logger.info('The leaderboard has been demanded');
 	} catch (error) {
 		await replyCommandError(interaction, error, t);
 	}
 }
 
-const buildLeaderboardEmbeds = (t: GameTranslations, players: Account[], ranked: QueueRank[], queueType: GameQueueType): EmbedBuilder[] => {
-	const playersById = new Map(players.map(player => [player.id, player]));
-	const playerLines: string[] = [];
-	for (const entry of ranked) {
-		const player = playersById.get(entry.accountId);
-		if (!player) continue;
-		playerLines.push(t.leaderboard.playerLine(
-			playerLines.length + 1,
-			player.gameName,
-			player.tagLine,
-			player.region,
-			entry.currentRank!,
-			entry.currentTier!,
-			entry.currentLP!,
-		));
-	}
-
-	const intro = `${t.leaderboard.description}\n\n`;
-	const pages = paginateLines(playerLines, "\n\n", EMBED_LIMITS.description - intro.length);
-	return pages.map(page => new EmbedBuilder()
-		.setTitle(t.leaderboardTitles[queueType])
-		.setColor(QUEUE_COLORS[queueType])
-		.setDescription(`${intro}${page}`)
-		.setFooter({ text: t.leaderboard.total(playerLines.length) })
-		.setTimestamp());
+// Replaces the content of the message the component belongs to. No file
+// stays from the previous screen (the profile's chart).
+const show = async (interaction: MessageComponentInteraction, view: MessageView): Promise<void> => {
+	await interaction.editReply({ components: view.components, files: view.files, attachments: [], flags: V2_FLAGS });
 };
+
+// Buttons and selects of the leaderboard and the profile (custom ids `lb:…`).
+export async function handleLeaderboardComponent(interaction: MessageComponentInteraction): Promise<void> {
+	const serverId = interaction.guildId;
+	const action = parseLeaderboardId(interaction.customId);
+	if (!serverId || !action || action.kind === 'noop') {
+		// Nothing to do, but the click must be acknowledged.
+		await interaction.deferUpdate().catch(() => undefined);
+		return;
+	}
+	const t = getTranslations(getCommandLang(serverId));
+	try {
+		// The profile draws an image: acknowledge within Discord's 3 seconds first.
+		await interaction.deferUpdate();
+		if (action.kind === 'queue') {
+			const value = interaction.isStringSelectMenu() ? interaction.values[0] : undefined;
+			const queueType = value !== undefined && isGameQueueType(value) && !isUnrankedQueue(value) ? value : undefined;
+			await show(interaction, leaderboardScreen(serverId, queueType, 0));
+		} else if (action.kind === 'player') {
+			const accountId = interaction.isStringSelectMenu() ? Number(interaction.values[0]) : NaN;
+			await show(interaction, await profileScreen(serverId, action.queueType, accountId, action.page));
+		} else {
+			// 'page' and 'back': a page of the leaderboard.
+			await show(interaction, leaderboardScreen(serverId, action.queueType, action.page));
+		}
+	} catch (error) {
+		if (!(error instanceof AppError)) logger.error('❌ Leaderboard interaction failed:', error);
+		try {
+			await interaction.followUp({ content: error instanceof AppError ? t.commands.initRequired : t.commands.unexpectedError, flags: MessageFlags.Ephemeral });
+		} catch (replyError) {
+			logger.error('❌ Leaderboard interaction: failed to send the error reply:', replyError);
+		}
+	}
+}

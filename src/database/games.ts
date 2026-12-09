@@ -97,6 +97,37 @@ export const listTFTGamesInRange = (accountIds: number[], start: Date, end: Date
 	return groupByAccount(rows.map(row => ({ ...row, win: toBoolean(row.win) })));
 };
 
+export interface RecentOutcome {
+	matchId: string;
+	win: boolean;
+}
+
+// The latest games of an account in a queue, newest first (ties on the end
+// time are broken by insertion order).
+export const listRecentOutcomes = (kind: 'league' | 'tft', accountId: number, queueType: string, limit: number): RecentOutcome[] =>
+	queryAll<{ matchId: string; win: number }>(
+		`SELECT matchId, win FROM ${kind === 'league' ? 'league_games' : 'tft_games'}
+		WHERE accountId = ? AND queueType = ? AND gameDurationSeconds >= ?
+		ORDER BY gameEndTimestamp DESC, id DESC LIMIT ?`,
+		[accountId, queueType, MIN_GAME_DURATION_SECONDS, limit],
+	).map(row => ({ matchId: row.matchId, win: toBoolean(row.win) }));
+
+export interface SavedRank {
+	tier: string;
+	rank: string;
+	lp: number;
+}
+
+// Every rank reached after a saved game of the account in the queue, except
+// the one of `exceptMatchId`.
+export const listRanksReached = (kind: 'league' | 'tft', accountId: number, queueType: string, exceptMatchId: string): SavedRank[] =>
+	queryAll<{ tier: string; rank: string; lp: number }>(
+		`SELECT tierAfter AS tier, rankAfter AS rank, lpAfter AS lp FROM ${kind === 'league' ? 'league_games' : 'tft_games'}
+		WHERE accountId = ? AND queueType = ? AND matchId != ?
+			AND tierAfter IS NOT NULL AND rankAfter IS NOT NULL AND lpAfter IS NOT NULL`,
+		[accountId, queueType, exceptMatchId],
+	);
+
 export const deleteGamesBefore = (before: Date): { league: number; tft: number } => ({
 	league: execute('DELETE FROM league_games WHERE gameEndTimestamp < ?', [before.getTime()]),
 	tft: execute('DELETE FROM tft_games WHERE gameEndTimestamp < ?', [before.getTime()]),

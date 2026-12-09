@@ -1,0 +1,39 @@
+[
+  {
+    "flags": 32768,
+    "components": [
+      {
+        "type": 17,
+        "accent_color": 30932,
+        "components": [
+          {
+            "type": 10,
+            "content": "**RÉCAP QUOTIDIEN · RANKED SOLO/DUO**\n## Dimanche 29 novembre\n# +10 LP\n-# 8 parties · 4V – 4D · 50 % · 2 joueurs actifs · 2h 00min"
+          },
+          {
+            "type": 10,
+            "content": "🏆 Joueur du jour — **Alice#EUW** (+30 LP)\n🥶 Journée difficile — **Bob#EUW** (−20 LP)"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "🥇 **Alice#EUW** · +30 LP\n-# Or I 80 LP → Platine IV 10 LP · Promotion\n3V – 1D · 75 % · 2h 00min\n🟩🟥🟩🟩\nAhri ×3 · Wukong"
+          },
+          {
+            "type": 14,
+            "divider": true,
+            "spacing": 1
+          },
+          {
+            "type": 10,
+            "content": "🥈 **Bob#EUW** · −20 LP\n-# Or II 40 LP → Or II 20 LP\n1V – 3D · 25 %"
+          }
+        ]
+      }
+    ]
+  }
+]

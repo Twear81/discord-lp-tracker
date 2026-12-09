@@ -5,6 +5,7 @@ import { findAccountByPuuid, listTrackedAccounts, subscribe } from '../database/
 import { listServersByAccount, upsertServer } from '../database/servers';
 import { getQueueRank } from '../database/ranks';
 import { GameQueueType } from './GameQueueType';
+import { clearAnnouncements, HOLD_MS, pendingAnnouncementCount } from './announcements';
 import { leagueGameProcessor, processGameType, type TrackedAccount } from './gameProcessors';
 import type { PlayerLeagueGameInfo } from '../riot';
 import * as riot from '../riot';
@@ -20,7 +21,9 @@ vi.mock('../riot', () => ({
 }));
 vi.mock('./gameResultMessage', () => ({
 	sendLeagueGameResultMessage: vi.fn(),
+	sendLeagueGroupMessage: vi.fn(),
 	sendTFTGameResultMessage: vi.fn(),
+	sendTFTGroupMessage: vi.fn(),
 }));
 vi.mock('./channels', () => ({
 	fetchOutputChannel: vi.fn(async (server: { id: string }) => ({ serverId: server.id })),
@@ -68,6 +71,7 @@ describe('processGameType (League)', () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		vi.setSystemTime(NOW);
 		vi.clearAllMocks();
+		clearAnnouncements();
 		applyMigrations(openDatabase(':memory:'));
 		upsertServer({ id: 'flex-on', channelId: 'c1', flexToggle: true, tftToggle: false, inhouseToggle: true, lang: 'fr' });
 		upsertServer({ id: 'flex-off', channelId: 'c2', flexToggle: false, tftToggle: false, inhouseToggle: false, lang: 'en' });
@@ -91,7 +95,7 @@ describe('processGameType (League)', () => {
 		expect(getQueueRank(accountId, SOLO)).toMatchObject({ currentLP: 62, oldLP: 40, dayWins: 1, dayLosses: 0 });
 		expect(queryAll('SELECT matchId, lpGain FROM league_games')).toEqual([{ matchId: 'EUW1_2', lpGain: 22 }]);
 		expect(announcedOn().sort()).toEqual(['flex-off', 'flex-on']);
-		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: { tier: 'GOLD', rank: 'II', leaguePoints: 62 }, lpChange: 22 });
+		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: { tier: 'GOLD', rank: 'II', leaguePoints: 62 }, previousRank: { tier: 'GOLD', rank: 'II', leaguePoints: 40 }, lpChange: 22 });
 		// Riot is asked once for the account, not once per server.
 		expect(riot.getRecentLeagueMatchIds).toHaveBeenCalledTimes(1);
 	});
@@ -144,7 +148,7 @@ describe('processGameType (League)', () => {
 		expect(queryAll('SELECT matchId, queueType, lpGain FROM league_games')).toEqual([{ matchId: 'EUW1_2', queueType: GameQueueType.INHOUSE, lpGain: null }]);
 		expect(getQueueRank(accountId, GameQueueType.INHOUSE)).toMatchObject({ dayWins: 0, dayLosses: 1, currentTier: null });
 		expect(announcedOn()).toEqual(['flex-on']);
-		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: null, lpChange: null });
+		expect(vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls[0][3]).toEqual({ rank: null, previousRank: null, lpChange: null });
 	});
 
 	it('stays silent on the first run', async () => {
@@ -184,5 +188,80 @@ describe('processGameType (League)', () => {
 		// EUW1_2 failed to load: nothing after it is processed.
 		expect(findAccountByPuuid('p1')?.lastLeagueMatchId).toBe('EUW1_1');
 		expect(queryAll('SELECT * FROM league_games')).toEqual([]);
+	});
+});
+
+describe('grouped announcements', () => {
+	const rankOf = new Map<string, number>();
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(NOW);
+		vi.clearAllMocks();
+		clearAnnouncements();
+		rankOf.clear();
+		applyMigrations(openDatabase(':memory:'));
+		upsertServer({ id: 's1', channelId: 'c1', flexToggle: false, tftToggle: false, inhouseToggle: false, lang: 'fr' });
+		upsertServer({ id: 's2', channelId: 'c2', flexToggle: false, tftToggle: false, inhouseToggle: false, lang: 'fr' });
+		const ranks = new Map([[SOLO, { tier: 'GOLD', rank: 'II', leaguePoints: 40 }]]);
+		for (const name of ['p1', 'p2']) {
+			const account = subscribe('s1', { puuid: name, tftPuuid: `tft-${name}`, region: 'EUW', gameName: name, tagLine: 'EUW', lastLeagueMatchId: 'EUW1_1', lastTftMatchId: null }, ranks).account;
+			rankOf.set(name, 40);
+			if (name === 'p1') subscribe('s2', { puuid: 'p1', tftPuuid: 'tft-p1', region: 'EUW', gameName: 'p1', tagLine: 'EUW', lastLeagueMatchId: 'EUW1_1', lastTftMatchId: null }, new Map());
+			void account;
+		}
+		vi.mocked(riot.getRecentLeagueMatchIds).mockResolvedValue(['EUW1_2', 'EUW1_1']);
+		vi.mocked(riot.getLeagueGameDetailForCurrentPlayer).mockImplementation(async (puuid, matchId) => game(matchId, { gameEndTimestamp: NOW - 5 * 60 * 1000, participantNumber: puuid === 'p1' ? 1 : 2 }));
+		vi.mocked(riot.getPlayerRankInfo).mockImplementation(async puuid => [rankEntry(SOLO, rankOf.get(puuid) ?? 40)] as never);
+	});
+
+	afterEach(() => {
+		closeDatabase();
+		vi.useRealTimers();
+	});
+
+	const singles = () => vi.mocked(gameResultMessage.sendLeagueGameResultMessage).mock.calls;
+	const groups = () => vi.mocked(gameResultMessage.sendLeagueGroupMessage).mock.calls;
+
+	it('sends one message for two tracked players of the same game, and a plain one on a server that only follows one of them', async () => {
+		rankOf.set('p1', 62);
+		rankOf.set('p2', 20);
+
+		await processGameType(leagueGameProcessor, tracked(), false);
+
+		expect(groups()).toHaveLength(1);
+		expect(groups()[0][1].map(entry => entry.account.puuid).sort()).toEqual(['p1', 'p2']);
+		expect(groups()[0][2]).toBe('EUW1_2');
+		// s2 follows p1 only: its own, single message.
+		expect(singles().map(([channel]) => (channel as unknown as { serverId: string }).serverId)).toEqual(['s2']);
+		expect(pendingAnnouncementCount()).toBe(0);
+	});
+
+	it('holds a player\'s message while a teammate waits for Riot, then groups them', async () => {
+		rankOf.set('p1', 62); // p2 still shows 40: not updated yet
+
+		await processGameType(leagueGameProcessor, tracked(), false);
+		expect(groups()).toHaveLength(0);
+		expect(singles().map(([channel]) => (channel as unknown as { serverId: string }).serverId)).toEqual(['s2']);
+		expect(pendingAnnouncementCount()).toBe(1);
+
+		rankOf.set('p2', 20);
+		await processGameType(leagueGameProcessor, tracked(), false);
+		expect(groups()).toHaveLength(1);
+		expect(groups()[0][1].map(entry => entry.account.puuid).sort()).toEqual(['p1', 'p2']);
+		expect(pendingAnnouncementCount()).toBe(0);
+	});
+
+	it('never holds a message longer than HOLD_MS', async () => {
+		rankOf.set('p1', 62);
+
+		await processGameType(leagueGameProcessor, tracked(), false);
+		expect(pendingAnnouncementCount()).toBe(1);
+
+		vi.setSystemTime(NOW + HOLD_MS + 1000);
+		await processGameType(leagueGameProcessor, tracked(), false);
+		expect(groups()).toHaveLength(0);
+		expect(singles().map(([, account]) => account.puuid)).toContain('p1');
+		expect(pendingAnnouncementCount()).toBe(0);
 	});
 });

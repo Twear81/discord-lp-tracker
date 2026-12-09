@@ -10,7 +10,10 @@ import { getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeague
 import { fetchOutputChannel } from './channels';
 import { type GameQueueType, isQueueEnabledOnServer, isUnrankedQueue } from './GameQueueType';
 import { parseRankEntries, type RankEntry } from './rank';
-import { sendLeagueGameResultMessage, sendTFTGameResultMessage } from './gameResultMessage';
+import { sendLeagueGameResultMessage, sendLeagueGroupMessage, sendTFTGameResultMessage, sendTFTGroupMessage } from './gameResultMessage';
+import { announcementKey, flushAnnouncements, queueAnnouncement } from './announcements';
+import type { GameResult } from './gameResult';
+import { type GameInsights, loadInsights, NO_INSIGHTS } from './insights';
 import { getLPGainFromSnapshot, getNewMatchIds, isGameDurationValid, isRankUpdatePending, isTimestampInRecapRange, isTooOldToAnnounce, planMatches, type RankSnapshot } from './util';
 
 // What the shared flow needs from a League or TFT game.
@@ -28,15 +31,24 @@ export interface TrackedAccount {
 	servers: ServerInfo[];
 }
 
-// What the notification shows about the rank: `rank` is null when Riot has
-// no rank for the queue (placements), `lpChange` when the gain is unknown
-// (placements, or the first ranked game after them).
-export interface GameResult {
-	rank: RankValue | null;
-	lpChange: number | null;
+type ResultSender<TGame> = (channel: SendableChannels, account: Account, game: TGame, result: GameResult, matchId: string, lang: string, insights?: GameInsights) => Promise<void>;
+
+// What one player contributes to a (possibly grouped) notification.
+interface AnnouncementEntry<TGame> {
+	account: Account;
+	game: TGame;
+	result: GameResult;
+	insights?: GameInsights;
 }
 
-type ResultSender<TGame> = (channel: SendableChannels, account: Account, game: TGame, result: GameResult, matchId: string, lang: string) => Promise<void>;
+type GroupSender<TGame> = (channel: SendableChannels, entries: AnnouncementEntry<TGame>[], matchId: string, lang: string) => Promise<void>;
+
+// State of one tracking cycle of a game type.
+interface Cycle {
+	// Keys (server, game, match) of players still waiting for Riot's rank
+	// update: their teammates' notifications wait for them, briefly.
+	waiting: Set<string>;
+}
 
 // Everything that differs between League and TFT; the flow itself lives in
 // handleNewMatches and processGameType.
@@ -54,6 +66,8 @@ interface GameProcessor<TGame extends TrackedGame> {
 	fetchRanks(puuid: string, region: string): Promise<RankEntry[]>;
 	saveGame(accountId: number, matchId: string, game: TGame, snapshot: RankSnapshot | null, lpGain: number | null): boolean;
 	sendResult: ResultSender<TGame>;
+	// Two or more tracked players in the same game.
+	sendGroup: GroupSender<TGame>;
 }
 
 export const leagueGameProcessor: GameProcessor<PlayerLeagueGameInfo> = {
@@ -70,6 +84,7 @@ export const leagueGameProcessor: GameProcessor<PlayerLeagueGameInfo> = {
 	fetchRanks: getPlayerRankInfo,
 	saveGame: saveLeagueGame,
 	sendResult: sendLeagueGameResultMessage,
+	sendGroup: sendLeagueGroupMessage,
 };
 
 export const tftGameProcessor: GameProcessor<PlayerTFTGameInfo> = {
@@ -85,6 +100,7 @@ export const tftGameProcessor: GameProcessor<PlayerTFTGameInfo> = {
 	fetchRanks: getTFTPlayerRankInfo,
 	saveGame: saveTFTGame,
 	sendResult: sendTFTGameResultMessage,
+	sendGroup: sendTFTGroupMessage,
 };
 
 type FetchedMatch<TGame> =
@@ -125,7 +141,7 @@ const nameOf = (account: Account): string => `${account.gameName}#${account.tagL
  * recaps without LP; the LP gain of the latest game then covers them all, so
  * the monthly / yearly LP totals stay right.
  */
-async function handleNewMatches<TGame extends TrackedGame>(processor: GameProcessor<TGame>, tracked: TrackedAccount, newMatchIds: string[], firstRun: boolean): Promise<void> {
+async function handleNewMatches<TGame extends TrackedGame>(processor: GameProcessor<TGame>, tracked: TrackedAccount, newMatchIds: string[], firstRun: boolean, cycle: Cycle): Promise<void> {
 	const { account } = tracked;
 	const tag = `[${processor.label}]`;
 	logger.info(`➡️ ${tag} ${newMatchIds.length} new match(es) for ${nameOf(account)}: ${newMatchIds.join(', ')}.`);
@@ -163,7 +179,7 @@ async function handleNewMatches<TGame extends TrackedGame>(processor: GameProces
 			continue;
 		}
 
-		const done = await handleLatestGame(processor, tracked, match.matchId, match.game, firstRun);
+		const done = await handleLatestGame(processor, tracked, match.matchId, match.game, firstRun, cycle);
 		if (!done) {
 			// Rank not updated by Riot yet: stop here so this game and the
 			// next ones are processed again, in order, next cycle.
@@ -173,7 +189,7 @@ async function handleNewMatches<TGame extends TrackedGame>(processor: GameProces
 }
 
 // Returns false when Riot hasn't applied the LP change yet (nothing written).
-async function handleLatestGame<TGame extends TrackedGame>(processor: GameProcessor<TGame>, tracked: TrackedAccount, matchId: string, game: TGame, firstRun: boolean): Promise<boolean> {
+async function handleLatestGame<TGame extends TrackedGame>(processor: GameProcessor<TGame>, tracked: TrackedAccount, matchId: string, game: TGame, firstRun: boolean, cycle: Cycle): Promise<boolean> {
 	const { account } = tracked;
 	const tag = `[${processor.label}]`;
 
@@ -187,11 +203,15 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 	// up silently.
 	if (!firstRun && isRankUpdatePending(getQueueRank(account.id, game.queueType), newRank, game.gameEndTimestamp, Date.now())) {
 		logger.info(`${tag} Rank of ${nameOf(account)} not updated by Riot yet for match ${matchId}, retrying next cycle.`);
+		// Teammates already announced wait for this player, briefly.
+		for (const server of tracked.servers.filter(server => isQueueEnabledOnServer(server, game.queueType))) {
+			cycle.waiting.add(announcementKey(server.id, processor.kind, matchId));
+		}
 		return false;
 	}
 
 	// Counters, rank, saved game and last match id move together.
-	const { lpGain } = transaction(() => {
+	const { lpGain, previousRank } = transaction(() => {
 		if (isTimestampInRecapRange(game.gameEndTimestamp)) {
 			recordDailyResult(account.id, game.queueType, game.win);
 		}
@@ -204,7 +224,9 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 		const lpGain = newRank ? getLPGainFromSnapshot(after) : null;
 		processor.saveGame(account.id, matchId, game, after, lpGain);
 		setLastMatchId(account.id, processor.kind, matchId);
-		return { lpGain };
+		const previousRank: RankValue | null = newRank && after.oldTier != null && after.oldRank != null && after.oldLP != null
+			? { tier: after.oldTier, rank: after.oldRank, leaguePoints: after.oldLP } : null;
+		return { lpGain, previousRank };
 	});
 	logger.info(`${tag} Saved match ${matchId} of ${nameOf(account)} (LP ${lpGain ?? 'unknown'}).`);
 
@@ -219,18 +241,27 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 		return true;
 	}
 
-	const result: GameResult = { rank: newRank ?? null, lpChange: lpGain };
+	const result: GameResult = { rank: newRank ?? null, previousRank, lpChange: lpGain };
+	// Remarkable? (cosmetic: a failure must not cost the notification)
+	let insights: GameInsights = NO_INSIGHTS;
+	try {
+		insights = loadInsights(processor.kind, account.id, game.queueType, matchId, newRank ?? null);
+	} catch (error) {
+		logger.warn(`${tag} Could not compute the records of ${nameOf(account)}:`, error);
+	}
+	const entry: AnnouncementEntry<TGame> = { account, game, result, insights };
 	for (const server of tracked.servers.filter(server => isQueueEnabledOnServer(server, game.queueType))) {
-		// One server's failure (channel deleted, missing permission) must
-		// not cost the others their notification.
-		try {
+		// Sent at the end of the cycle, once the players of the same game on
+		// this server are known (see flushAnnouncements).
+		queueAnnouncement(processor.kind, server, matchId, account.id, game.gameEndTimestamp, entry, async entries => {
 			const channel = await fetchOutputChannel(server);
-			if (!channel) continue;
-			await processor.sendResult(channel, account, game, result, matchId, server.lang);
-			logger.info(`✅ ${tag} Match ${matchId} of ${nameOf(account)} announced on server ${server.id}.`);
-		} catch (error) {
-			logger.error(`❌ ${tag} Failed to announce match ${matchId} of ${nameOf(account)} on server ${server.id}:`, error);
-		}
+			if (!channel) return;
+			if (entries.length === 1) {
+				await processor.sendResult(channel, account, game, result, matchId, server.lang, insights);
+			} else {
+				await processor.sendGroup(channel, entries, matchId, server.lang);
+			}
+		});
 	}
 	return true;
 }
@@ -250,14 +281,16 @@ export async function processGameType<TGame extends TrackedGame>(processor: Game
 		}
 	}));
 
+	const cycle: Cycle = { waiting: new Set() };
 	for (const { tracked, matchIds } of results) {
 		const newMatchIds = getNewMatchIds(matchIds, processor.getLastMatchId(tracked.account));
 		if (newMatchIds.length === 0) continue;
 
 		try {
-			await handleNewMatches(processor, tracked, newMatchIds, firstRun);
+			await handleNewMatches(processor, tracked, newMatchIds, firstRun, cycle);
 		} catch (error) {
 			logger.error(`❌❌ Critical error processing ${processor.label} matches ${newMatchIds.join(', ')} for ${nameOf(tracked.account)}:`, error);
 		}
 	}
+	await flushAnnouncements(processor.kind, cycle.waiting);
 }
