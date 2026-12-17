@@ -1,5 +1,6 @@
 import type { GameQueueType } from '../tracking/GameQueueType';
-import { execute, queryAll, queryOne } from './db';
+import { MIN_GAME_DURATION_SECONDS } from '../tracking/util';
+import { execute, queryAll, queryOne, transaction } from './db';
 import type { QueueRank, RankValue } from './types';
 
 // queue_ranks rows are created by their first write (UPSERT): reading a queue
@@ -98,3 +99,19 @@ export const resetDailyStats = (): number =>
 		UPDATE queue_ranks SET dayWins = 0, dayLosses = 0,
 			dayStartTier = NULL, dayStartRank = NULL, dayStartLP = NULL, dayStartAt = NULL
 	`);
+
+// Restore only today's results, including queues without a rank snapshot
+// (Inhouse). A restart on the same day must not erase genuine wins.
+export const rebuildDailyResults = (start: Date): void => transaction(() => {
+	execute('UPDATE queue_ranks SET dayWins = 0, dayLosses = 0 WHERE dayWins != 0 OR dayLosses != 0');
+	for (const table of ['league_games', 'tft_games']) {
+		execute(`
+			INSERT INTO queue_ranks (accountId, queueType, dayWins, dayLosses)
+			SELECT accountId, queueType, SUM(win), COUNT(*) - SUM(win)
+			FROM ${table} WHERE gameEndTimestamp >= ? AND gameDurationSeconds >= ?
+			GROUP BY accountId, queueType
+			ON CONFLICT (accountId, queueType) DO UPDATE SET
+				dayWins = excluded.dayWins, dayLosses = excluded.dayLosses
+		`, [start.getTime(), MIN_GAME_DURATION_SECONDS]);
+	}
+});

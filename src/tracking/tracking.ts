@@ -1,5 +1,5 @@
 import { listAccountsOfServer, listTrackedAccounts, updateAccountName } from '../database/accounts';
-import { getQueueRank, initializeRank, listQueueRanksOfServer, resetDailyStats, setDayStartSnapshot } from '../database/ranks';
+import { getQueueRank, initializeRank, listQueueRanksOfServer, rebuildDailyResults, resetDailyStats, setDayStartSnapshot } from '../database/ranks';
 import { listServers, listServersByAccount } from '../database/servers';
 import { listLeagueGamesInRange, listTFTGamesInRange } from '../database/games';
 import type { RankValue } from '../database/types';
@@ -11,7 +11,7 @@ import { leagueGameProcessor, processGameType, tftGameProcessor, type TrackedAcc
 import { parseRankEntries, type RankEntry } from './rank';
 import { type DailyQueueRecap, generateDailyPlayerRecaps, isTFTQueue } from './dailyData';
 import { sendDailyRecap } from '../presentation/recaps/dailyRecap';
-import { getEndingRecapRangeStart, isTimestampInRecapRange } from './util';
+import { getEndingRecapRangeStart, getRecapRangeStart, isTimestampInRecapRange } from './util';
 
 const listTracked = (): TrackedAccount[] => {
 	const serversByAccount = listServersByAccount();
@@ -51,6 +51,7 @@ export const initLastDayInfo = async (haveToResetLastDay: boolean): Promise<void
 		logger.info(`✅ Daily stats reset on ${resetDailyStats()} queue row(s).`);
 	}
 
+	rebuildDailyResults(getRecapRangeStart(new Date()));
 	const tracked = listTracked();
 	// A failure on one account must not abort the rest.
 	const results = await Promise.allSettled(tracked.map(async ({ account, servers }) => {
@@ -130,6 +131,7 @@ export const generateRecapOfTheDay = async (): Promise<void> => {
 	const now = new Date();
 	// The recap covers the day that started at the previous reset.
 	const day = getEndingRecapRangeStart(now);
+	const end = getRecapRangeStart(now);
 	for (const server of listServers()) {
 		// One server's failure must not cost the others their recap.
 		try {
@@ -138,16 +140,26 @@ export const generateRecapOfTheDay = async (): Promise<void> => {
 
 			// The day's games, fetched once per table for every queue.
 			const accountIds = accounts.map(account => account.id);
-			const leagueGames = listLeagueGamesInRange(accountIds, day, now);
-			const tftGames = listTFTGamesInRange(accountIds, day, now);
+			const leagueGames = listLeagueGamesInRange(accountIds, day, end);
+			const tftGames = listTFTGamesInRange(accountIds, day, end);
 			const recaps: DailyQueueRecap[] = DAILY_RECAP_QUEUES
 				.filter(queue => isQueueEnabledOnServer(server, queue))
-				.map(queueType => ({
-					queueType,
-					players: isTFTQueue(queueType)
-						? generateDailyPlayerRecaps(accounts, listQueueRanksOfServer(server.id, queueType), tftGames)
-						: generateDailyPlayerRecaps(accounts, listQueueRanksOfServer(server.id, queueType), leagueGames),
-				}))
+				.map(queueType => {
+					// The cron may have waited for a tracking cycle across the cutoff.
+					// Count the same closed interval as the cards, even in that case.
+					const games = isTFTQueue(queueType) ? tftGames : leagueGames;
+					const ranks = listQueueRanksOfServer(server.id, queueType).map(rank => {
+						const played = (games.get(rank.accountId) ?? []).filter(game => game.queueType === queueType);
+						const dayWins = played.filter(game => game.win).length;
+						return { ...rank, dayWins, dayLosses: played.length - dayWins };
+					});
+					return {
+						queueType,
+						players: isTFTQueue(queueType)
+							? generateDailyPlayerRecaps(accounts, ranks, tftGames)
+							: generateDailyPlayerRecaps(accounts, ranks, leagueGames),
+					};
+				})
 				.filter(recap => recap.players.length > 0);
 			if (recaps.length === 0) continue;
 

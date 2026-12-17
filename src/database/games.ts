@@ -1,8 +1,14 @@
 import type { PlayerLeagueGameInfo, PlayerTFTGameInfo } from '../riot';
 import type { RankSnapshot } from '../tracking/util';
 import { MIN_GAME_DURATION_SECONDS } from '../tracking/util';
-import { execute, fromBoolean, queryAll, toBoolean } from './db';
+import { execute, fromBoolean, queryAll, queryOne, toBoolean } from './db';
 import type { LeagueGameRow, TFTGameRow } from './types';
+
+export const savedMatchEnd = (kind: 'league' | 'tft', accountId: number, matchId: string): number | undefined =>
+	queryOne<{ gameEndTimestamp: number }>(
+		`SELECT gameEndTimestamp FROM ${kind === 'league' ? 'league_games' : 'tft_games'} WHERE accountId = ? AND matchId = ?`,
+		[accountId, matchId],
+	)?.gameEndTimestamp;
 
 // Rank before / after the game, or null for a game caught up after a
 // downtime (only the rank after the latest game of the batch is known).

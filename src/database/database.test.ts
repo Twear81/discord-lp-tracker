@@ -75,6 +75,14 @@ describe('database', () => {
 		closeDatabase();
 	});
 
+	it('refuses the second addition when two prechecks saw one free slot', () => {
+		server('limit');
+		for (let i = 0; i < 30; i++) subscribe('limit', newAccount(String(i)), new Map());
+		expect(() => subscribe('limit', newAccount('overflow'), new Map())).toThrow();
+		expect(countAccountsOfServer('limit')).toBe(30);
+		expect(findAccountByPuuid('overflow')).toBeUndefined();
+	});
+
 	describe('migrations', () => {
 		it('brings a new database to the latest version and is idempotent', () => {
 			expect(getSchemaVersion(getDatabase())).toBe(LATEST_VERSION);

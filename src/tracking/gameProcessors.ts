@@ -1,12 +1,13 @@
 import type { SendableChannels } from 'discord.js';
-import { type GameKind, setLastMatchId } from '../database/accounts';
+import { type GameKind, listAccountsOfServer, setLastMatchId } from '../database/accounts';
+import { findServer } from '../database/servers';
 import { transaction } from '../database/db';
-import { saveLeagueGame, saveTFTGame } from '../database/games';
+import { savedMatchEnd, saveLeagueGame, saveTFTGame } from '../database/games';
 import { applyNewRank, getQueueRank, recordDailyResult } from '../database/ranks';
 import type { Account, RankValue, ServerInfo } from '../database/types';
 import { AppError, ErrorTypes } from '../error/error';
 import logger from '../logger/logger';
-import { getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeagueMatchIds, getRecentTFTMatchIds, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, type PlayerLeagueGameInfo, type PlayerTFTGameInfo } from '../riot';
+import { getGameDetail, getTFTGameDetail, getLeagueGameDetailForCurrentPlayer, getPlayerRankInfo, getRecentLeagueMatchIds, getRecentTFTMatchIds, getTFTGameDetailForCurrentPlayer, getTFTPlayerRankInfo, type PlayerLeagueGameInfo, type PlayerTFTGameInfo } from '../riot';
 import { fetchOutputChannel } from './channels';
 import { type GameQueueType, isQueueEnabledOnServer, isUnrankedQueue } from './GameQueueType';
 import { parseRankEntries, type RankEntry } from './rank';
@@ -41,7 +42,7 @@ interface AnnouncementEntry<TGame> {
 	insights?: GameInsights;
 }
 
-type GroupSender<TGame> = (channel: SendableChannels, entries: AnnouncementEntry<TGame>[], matchId: string, lang: string) => Promise<void>;
+type GroupSender<TGame> = (channel: SendableChannels, entries: AnnouncementEntry<TGame>[], matchId: string, lang: string, progress: { sent: number }) => Promise<void>;
 
 // State of one tracking cycle of a game type.
 interface Cycle {
@@ -57,6 +58,7 @@ interface GameProcessor<TGame extends TrackedGame> {
 	label: 'League' | 'TFT';
 	getPuuid(account: Account): string;
 	getLastMatchId(account: Account): string | null;
+	matchEnd(matchId: string, region: string): Promise<number>;
 	// Whether any of these servers wants this game at all.
 	isWanted(servers: readonly ServerInfo[]): boolean;
 	// Newest first.
@@ -75,6 +77,7 @@ export const leagueGameProcessor: GameProcessor<PlayerLeagueGameInfo> = {
 	label: 'League',
 	getPuuid: (account) => account.puuid,
 	getLastMatchId: (account) => account.lastLeagueMatchId,
+	matchEnd: async (id, region) => (await getGameDetail(id, region)).info.gameEndTimestamp,
 	// SoloQ, Clash and Ranked 5v5 are always tracked.
 	isWanted: () => true,
 	// Single API call for the player's recent matches (any type). Their
@@ -92,6 +95,7 @@ export const tftGameProcessor: GameProcessor<PlayerTFTGameInfo> = {
 	label: 'TFT',
 	getPuuid: (account) => account.tftPuuid,
 	getLastMatchId: (account) => account.lastTftMatchId,
+	matchEnd: async (id, region) => (await getTFTGameDetail(id, region)).info.game_datetime,
 	// TFT costs Riot requests on its own key: only for accounts a server with
 	// tftToggle on follows.
 	isWanted: (servers) => servers.some(server => server.tftToggle),
@@ -146,15 +150,15 @@ async function handleNewMatches<TGame extends TrackedGame>(processor: GameProces
 	const tag = `[${processor.label}]`;
 	logger.info(`➡️ ${tag} ${newMatchIds.length} new match(es) for ${nameOf(account)}: ${newMatchIds.join(', ')}.`);
 
-	// A failed fetch ends the batch there: the following matches are retried
-	// next cycle, after it.
+	// A short prefix cannot tell us which game actually earned the current LP.
+	// Retry the whole account next cycle if even one detail is unavailable.
 	const matches: FetchedMatch<TGame>[] = [];
 	for (const matchId of newMatchIds) {
 		try {
 			matches.push(await fetchMatch(processor, account, matchId));
 		} catch (error) {
 			logger.error(`❌ ${tag} Failed to fetch match ${matchId} for ${nameOf(account)}, retrying next cycle:`, error);
-			break;
+			return;
 		}
 	}
 
@@ -173,7 +177,9 @@ async function handleNewMatches<TGame extends TrackedGame>(processor: GameProces
 				if (isTimestampInRecapRange(match.game.gameEndTimestamp)) {
 					recordDailyResult(account.id, match.game.queueType, match.game.win);
 				}
-				processor.saveGame(account.id, match.matchId, match.game, null, null);
+				if (!processor.saveGame(account.id, match.matchId, match.game, null, null)) {
+					throw new Error(`Could not insert match ${match.matchId}`);
+				}
 				setLastMatchId(account.id, processor.kind, match.matchId);
 			});
 			continue;
@@ -222,7 +228,9 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 		// Without a rank from Riot (placements) old* -> current* would be the
 		// previous game's change.
 		const lpGain = newRank ? getLPGainFromSnapshot(after) : null;
-		processor.saveGame(account.id, matchId, game, after, lpGain);
+		if (!processor.saveGame(account.id, matchId, game, after, lpGain)) {
+			throw new Error(`Could not insert match ${matchId}`);
+		}
 		setLastMatchId(account.id, processor.kind, matchId);
 		const previousRank: RankValue | null = newRank && after.oldTier != null && after.oldRank != null && after.oldLP != null
 			? { tier: after.oldTier, rank: after.oldRank, leaguePoints: after.oldLP } : null;
@@ -253,17 +261,49 @@ async function handleLatestGame<TGame extends TrackedGame>(processor: GameProces
 	for (const server of tracked.servers.filter(server => isQueueEnabledOnServer(server, game.queueType))) {
 		// Sent at the end of the cycle, once the players of the same game on
 		// this server are known (see flushAnnouncements).
+		const progress = { sent: 0 };
+		let layout: string | undefined;
 		queueAnnouncement(processor.kind, server, matchId, account.id, game.gameEndTimestamp, entry, async entries => {
-			const channel = await fetchOutputChannel(server);
-			if (!channel) return;
-			if (entries.length === 1) {
-				await processor.sendResult(channel, account, game, result, matchId, server.lang, insights);
+			const current = findServer(server.id);
+			if (!current || !isQueueEnabledOnServer(current, game.queueType)) return;
+			const subscribed = new Set(listAccountsOfServer(server.id).map(player => player.puuid));
+			const active = entries.filter(item => subscribed.has(item.account.puuid));
+			if (!active.length) return;
+			const key = JSON.stringify([current.channelId, current.lang, active.map(item => item.account.puuid)]);
+			if (progress.sent && layout !== key) return; // Cannot safely resume a different set of pages.
+			layout = key;
+			const channel = await fetchOutputChannel(current);
+			if (!channel) throw new Error(`Channel ${current.channelId} unavailable`);
+			if (active.length === 1) {
+				const single = active[0];
+				await processor.sendResult(channel, single.account, single.game, single.result, matchId, current.lang, single.insights);
 			} else {
-				await processor.sendGroup(channel, entries, matchId, server.lang);
+				await processor.sendGroup(channel, active, matchId, current.lang, progress);
 			}
 		});
 	}
 	return true;
+}
+
+// A missing cursor can mean a stale replica OR more new games than fit
+// in the history. Compare timestamps only in that case. The baseline at
+// subscription and skipped queues have no saved row, so use Riot's detail.
+async function unseenMatches<TGame extends TrackedGame>(processor: GameProcessor<TGame>, account: Account, ids: string[]): Promise<string[]> {
+	const cursor = processor.getLastMatchId(account);
+	const candidates = getNewMatchIds([...new Set(ids)], cursor);
+	const savedEnd = (id: string) => savedMatchEnd(processor.kind, account.id, id);
+	if (!candidates.length || savedEnd(ids[0]) !== undefined) return [];
+	const unseen = candidates.filter(id => savedEnd(id) === undefined);
+	if (!cursor || ids.includes(cursor)) return unseen;
+
+	const cutoff = savedEnd(cursor) ?? await processor.matchEnd(cursor, account.region);
+	const newer: string[] = [];
+	for (const id of unseen) {
+		const end = await processor.matchEnd(id, account.region);
+		if (!Number.isFinite(end) || !Number.isFinite(cutoff)) throw new Error('Missing match timestamp');
+		if (end > cutoff) newer.push(id);
+	}
+	return newer;
 }
 
 export async function processGameType<TGame extends TrackedGame>(processor: GameProcessor<TGame>, trackedAccounts: readonly TrackedAccount[], firstRun: boolean): Promise<void> {
@@ -283,13 +323,12 @@ export async function processGameType<TGame extends TrackedGame>(processor: Game
 
 	const cycle: Cycle = { waiting: new Set() };
 	for (const { tracked, matchIds } of results) {
-		const newMatchIds = getNewMatchIds(matchIds, processor.getLastMatchId(tracked.account));
-		if (newMatchIds.length === 0) continue;
-
 		try {
+			const newMatchIds = await unseenMatches(processor, tracked.account, matchIds);
+			if (!newMatchIds.length) continue;
 			await handleNewMatches(processor, tracked, newMatchIds, firstRun, cycle);
 		} catch (error) {
-			logger.error(`❌❌ Critical error processing ${processor.label} matches ${newMatchIds.join(', ')} for ${nameOf(tracked.account)}:`, error);
+			logger.error(`❌❌ Critical error processing ${processor.label} matches ${matchIds.join(', ')} for ${nameOf(tracked.account)}:`, error);
 		}
 	}
 	await flushAnnouncements(processor.kind, cycle.waiting);

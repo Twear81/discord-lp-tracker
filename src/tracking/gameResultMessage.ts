@@ -34,13 +34,13 @@ export const sendTFTGameResultMessage = async (channel: SendableChannels, accoun
 export interface LeagueGroupEntry { account: Account; game: PlayerLeagueGameInfo; result: GameResult; insights?: GameInsights }
 export interface TFTGroupEntry { account: Account; game: PlayerTFTGameInfo; result: GameResult; insights?: GameInsights }
 
-export const sendLeagueGroupMessage = async (channel: SendableChannels, entries: readonly LeagueGroupEntry[], matchId: string, lang: string): Promise<void> => {
+export const sendLeagueGroupMessage = async (channel: SendableChannels, entries: readonly LeagueGroupEntry[], matchId: string, lang: string, progress?: { sent: number }): Promise<void> => {
 	const withAssets: GroupedLeagueEntry[] = await Promise.all(entries.map(async entry => ({ ...entry, assets: await loadLeagueAssets(entry.game, lang) })));
-	await sendViews(channel, buildGroupedLeagueView(withAssets, matchId, lang));
+	await sendViews(channel, buildGroupedLeagueView(withAssets, matchId, lang), progress);
 };
 
-export const sendTFTGroupMessage = async (channel: SendableChannels, entries: readonly TFTGroupEntry[], matchId: string, lang: string): Promise<void> => {
+export const sendTFTGroupMessage = async (channel: SendableChannels, entries: readonly TFTGroupEntry[], matchId: string, lang: string, progress?: { sent: number }): Promise<void> => {
 	const traitName = await getTraitNameResolver(lang);
 	const grouped: GroupedTFTEntry[] = [...entries];
-	await sendViews(channel, buildGroupedTFTView(grouped, matchId, lang, traitName));
+	await sendViews(channel, buildGroupedTFTView(grouped, matchId, lang, traitName), progress);
 };

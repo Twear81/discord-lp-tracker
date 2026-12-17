@@ -87,11 +87,12 @@ export const applyMigrations = (db: DatabaseSync): number[] => {
 export const migrateDatabase = async (): Promise<void> => {
 	const db = getDatabase();
 	const current = getSchemaVersion(db);
-	if (current >= LATEST_VERSION) {
+	if (current === LATEST_VERSION) {
 		logger.info(`🗄️ Database schema up to date (v${current}).`);
 		return;
 	}
 
+	if (current > LATEST_VERSION) throw new Error(`Database schema v${current} is newer than this build`);
 	if (hasAnyTable(db)) {
 		const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 		const backupPath = `database.backup-v${current}-${stamp}.sqlite`;

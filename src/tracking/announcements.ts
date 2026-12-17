@@ -22,6 +22,8 @@ interface Group {
 	// Of the first entry: orders the groups chronologically.
 	endTimestamp: number;
 	since: number;
+	failures: number;
+	sending: boolean;
 	accountIds: number[];
 	entries: unknown[];
 	send: (entries: unknown[]) => Promise<void>;
@@ -40,22 +42,39 @@ export const queueAnnouncement = <TEntry>(
 	const key = announcementKey(server.id, kind, matchId);
 	const existing = groups.get(key);
 	if (existing) {
+		if (existing.accountIds.includes(accountId)) return;
 		existing.entries.push(entry);
 		existing.accountIds.push(accountId);
 		return;
 	}
 	groups.set(key, {
-		key, kind, server, matchId, endTimestamp, since: now, accountIds: [accountId], entries: [entry],
+		key, kind, server, matchId, endTimestamp, since: now, failures: 0, sending: false, accountIds: [accountId], entries: [entry],
 		send: send as (entries: unknown[]) => Promise<void>,
 	});
 };
 
-const send = async (group: Group): Promise<void> => {
+// Retry on the next tracking cycle, at most twice. A timeout after sending
+// the request is ambiguous: Discord may already have published the message.
+const shouldRetry = (error: unknown): boolean => {
+	if (!(error instanceof Error)) return false;
+	const { status, code } = error as Error & { status?: number; code?: string };
+	if (status !== undefined) return status === 429 || status >= 500;
+	if (error.name === 'AbortError' || error.name === 'TimeoutError') return false;
+	return !code || ['ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'].includes(code);
+};
+
+const send = async (group: Group, now: number): Promise<boolean> => {
+	group.sending = true;
 	try {
 		await group.send(group.entries);
-		logger.info(`✅ Match ${group.matchId} announced on server ${group.server.id} (${group.entries.length} player(s)).`);
+		return true;
 	} catch (error) {
-		logger.error(`❌ Failed to announce match ${group.matchId} on server ${group.server.id}:`, error);
+		group.failures++;
+		const retry = group.failures < 3 && now - group.since < 60 * 60_000 && shouldRetry(error);
+		logger.error(`Announcement ${group.key} failed (attempt ${group.failures}, ${retry ? 'retry next cycle' : 'giving up'})`, error);
+		return !retry;
+	} finally {
+		group.sending = false;
 	}
 };
 
@@ -71,12 +90,12 @@ export const flushAnnouncements = async (kind: string, waiting: ReadonlySet<stri
 	for (const group of candidates) {
 		const playerKeys = group.accountIds.map(id => `${group.server.id}|${id}`);
 		const held = (waiting.has(group.key) && now - group.since < HOLD_MS) || playerKeys.some(playerKey => heldPlayers.has(playerKey));
-		if (held) {
+		if (groups.get(group.key) !== group) continue;
+		if (held || group.sending || !(await send(group, now))) {
 			playerKeys.forEach(playerKey => heldPlayers.add(playerKey));
 			continue;
 		}
 		groups.delete(group.key);
-		await send(group);
 	}
 };
 
@@ -84,7 +103,9 @@ export const flushAnnouncements = async (kind: string, waiting: ReadonlySet<stri
 export const flushAllAnnouncements = async (): Promise<void> => {
 	const everything = [...groups.values()].sort((a, b) => a.endTimestamp - b.endTimestamp);
 	groups.clear();
-	for (const group of everything) await send(group);
+	for (const group of everything) {
+		if (!group.sending) await send(group, Number.POSITIVE_INFINITY);
+	}
 };
 
 // Tests only.

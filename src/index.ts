@@ -10,6 +10,7 @@ import { client } from "./client";
 import { commands } from "./commands";
 import { handleLeaderboardComponent } from "./commands/leaderboard";
 import { getCommandLang, replyCommandError } from "./commands/commandError";
+import { backupDatabase } from "./database/backup";
 import { closeDatabase, openDatabase } from "./database/db";
 import { migrateDatabase } from "./database/migrations";
 import { deleteServer } from "./database/servers";
@@ -74,6 +75,8 @@ const scheduleJobs = (): void => {
 			await generateRecapOfTheDay();
 			await initLastDayInfo(true);
 		})));
+
+	cron.schedule("15 4 * * *", () => runJob("Database backup", () => runExclusive(() => backupDatabase())));
 
 	cron.schedule("0 10 * * *", () => runJob("TFT tactician update", updateTacticianFile));
 

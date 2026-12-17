@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags } from 'discord.js';
-import { countAccountsOfServer, findAccountByPuuid, subscribe } from '../database/accounts';
+import { countAccountsOfServer, getMaxPlayersPerServer, findAccountByPuuid, subscribe } from '../database/accounts';
 import { getServer } from '../database/servers';
 import { AppError, ErrorTypes } from '../error/error';
 import { getCommandLang, replyCommandError } from './commandError';
@@ -9,15 +9,6 @@ import { getTranslations } from '../translation/translation';
 import logger from '../logger/logger';
 import { REGION_CHOICES } from '../riot/region';
 
-
-// Every tracked player costs Riot requests on keys shared by all servers:
-// cap each server so one of them can't slow the tracking down for the others.
-// Override with MAX_PLAYERS_PER_SERVER.
-const DEFAULT_MAX_PLAYERS_PER_SERVER = 30;
-export const getMaxPlayersPerServer = (): number => {
-	const configured = Number(process.env.MAX_PLAYERS_PER_SERVER);
-	return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_PLAYERS_PER_SERVER;
-};
 
 export const data = new SlashCommandBuilder()
 	.setName('addplayer')

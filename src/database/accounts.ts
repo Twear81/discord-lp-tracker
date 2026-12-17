@@ -29,6 +29,15 @@ export const listAccountsOfServer = (serverId: string): Account[] =>
 export const countAccountsOfServer = (serverId: string): number =>
 	queryOne<{ count: number }>('SELECT count(*) AS count FROM subscriptions WHERE serverId = ?', [serverId])!.count;
 
+// Every tracked player costs Riot requests on keys shared by all servers:
+// cap each server so one of them can't slow the tracking down for the others.
+// Override with MAX_PLAYERS_PER_SERVER.
+const DEFAULT_MAX_PLAYERS_PER_SERVER = 30;
+export const getMaxPlayersPerServer = (): number => {
+	const configured = Number(process.env.MAX_PLAYERS_PER_SERVER);
+	return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_PLAYERS_PER_SERVER;
+};
+
 export interface NewAccount {
 	puuid: string;
 	tftPuuid: string;
@@ -48,6 +57,10 @@ export interface NewAccount {
  * DATABASE_ALREADY_INSIDE when this server already follows it.
  */
 export const subscribe = (serverId: string, newAccount: NewAccount, ranks: ReadonlyMap<GameQueueType, RankValue>): { account: Account; created: boolean } => transaction(() => {
+	// Two Discord interactions may have passed the early check before awaiting Riot.
+	if (countAccountsOfServer(serverId) >= getMaxPlayersPerServer()) {
+		throw new AppError(ErrorTypes.PLAYER_LIMIT_REACHED, `Server ${serverId} reached the player limit`);
+	}
 	const now = Date.now();
 	let account = findAccountByPuuid(newAccount.puuid);
 	const created = account === undefined;

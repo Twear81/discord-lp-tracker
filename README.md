@@ -103,6 +103,8 @@ RIOT_API_TFT=your_riot_api_tft_key
 # RIOT_RATE_LIMIT=100             # Riot requests per window and per key (raise it with a production key)
 # RIOT_RATE_WINDOW_MS=120000
 # RIOT_MIN_TIME_MS=70
+# BACKUP_DIR=backups             # dedicated folder for daily copies
+# DAILY_BACKUPS_KEPT=14          # 0 disables the daily job
 ```
 Then build and run the bot (Node.js 24 or later is required):
 ```bash
@@ -111,6 +113,10 @@ npm start
 ```
 
 On startup the database (`database.sqlite`) is created or migrated automatically; before any migration the previous file is copied to `database.backup-v<N>-<date>.sqlite`. A Riot account followed by several Discord servers is tracked once and announced on each of them.
+
+Daily SQLite backups run at 04:15 in the configured timezone. The job rotates only `lp-daily-YYYY-MM-DD.sqlite` in the backup directory. Migration backups remain separate. Allow space for the retained files and one temporary copy. Keep a separate off-host backup.
+
+The daily recap uses saved games from 06:33 to the next 06:33, excluding the end time. If a Riot match detail is missing, the account retries the batch before assigning LP. Temporary Discord failures get up to two more attempts in memory on subsequent cycles.
 
 ## 🤝 Contributing
 Pull requests are welcome! Feel free to fork the repository and submit your improvements.
